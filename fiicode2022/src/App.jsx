@@ -620,8 +620,7 @@ function About() {
       </p>
       <h2>Free service</h2>
       <p>
-        It runs on a free plan. When the daily limit is used up, it turns
-        read-only or pauses until 00:00 UTC.
+        It runs on a free plan. When a free limit is reached, it turns read-only or pauses.
       </p>
     </section>
   );

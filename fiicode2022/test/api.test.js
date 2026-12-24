@@ -229,6 +229,32 @@ test("deleting an account removes its posts and its votes", async () => {
   assert.equal((await guest("GET", "/users/ana")).status, 404);
 });
 
+test("each change is counted against the free plan", async () => {
+  const root = client();
+  await root("POST", "/login", { name: "root", key: KEY });
+  const before = (await root("GET", "/admin/flags")).usage;
+  await bob("POST", "/posts", { kind: "Idea", title: "Count me", text: "Count me." });
+  const after = (await root("GET", "/admin/flags")).usage;
+  // One post writes its row, its index rows and the counter itself.
+  assert.ok(after.writes - before.writes > 2, `counted ${after.writes - before.writes}`);
+  assert.ok(after.bytes > 0);
+});
+
+test("reports on a deleted account go away with it", async () => {
+  const cat = client();
+  await cat("POST", "/register", { name: "cat", key: KEY });
+  const { id } = await cat("POST", "/posts", { kind: "Wish", title: "Bench", text: "A bench." });
+  await bob("POST", `/posts/${id}/comments`, { text: "Where?" });
+  const comment = (await bob("GET", `/posts/${id}`)).comments[0].id;
+  await bob("POST", "/flags", { kind: "post", id });
+  await cat("POST", "/flags", { kind: "comment", id: comment });
+  const root = client();
+  await root("POST", "/login", { name: "root", key: KEY });
+  assert.equal((await root("GET", "/admin/flags")).flags.length, 2);
+  await cat("DELETE", "/me", { key: KEY });
+  assert.deepEqual((await root("GET", "/admin/flags")).flags, []);
+});
+
 test("the site turns read-only when the daily budget is used", async () => {
   sql(
     `UPDATE usage SET writes = 70000 WHERE day = '${new Date().toISOString().slice(0, 10)}'`,
