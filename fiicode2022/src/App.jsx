@@ -661,7 +661,7 @@ function App() {
       setMe(data.user);
       if (data.readonly)
         setLimit(
-          "The free daily limit is used up. The site is read-only until 00:00 UTC.",
+          "The free plan limit is reached. The site is read-only for now.",
         );
     }, report);
   }, [report]);

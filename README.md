@@ -36,5 +36,5 @@ Make yourself admin after you create your account on the site:
 
 The site turns read-only at 70,000 rows written in one day, or at 400 MB of data.
 When Cloudflare's own daily limit is reached, the API pauses and the pages say so.
-Both end at 00:00 UTC. On a free account there is no bill: requests fail instead.
+The daily limits end at 00:00 UTC. The size limit ends only when data is deleted. On a free account there is no bill: requests fail instead.
 If you move the account to a paid plan, this is no longer true.

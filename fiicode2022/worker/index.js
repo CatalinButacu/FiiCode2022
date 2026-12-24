@@ -84,7 +84,7 @@ async function room(env) {
   if (isReadonly(env, await usage(env))) {
     throw new Fail(
       503,
-      "The free daily limit is used up. The site is read-only until 00:00 UTC.",
+      "The free plan limit is reached. The site is read-only for now.",
       { paused: true },
     );
   }
@@ -285,6 +285,8 @@ route("DELETE", "/me", async ({ env, url, user, body }) => {
     env.DB.prepare(
       "UPDATE posts SET score = score - (SELECT value FROM votes WHERE post_id = posts.id AND user_id = ?1) WHERE id IN (SELECT post_id FROM votes WHERE user_id = ?1)",
     ).bind(user.id),
+    env.DB.prepare("DELETE FROM flags WHERE kind = 'post' AND target_id IN (SELECT id FROM posts WHERE author_id = ?1)").bind(user.id),
+    env.DB.prepare("DELETE FROM flags WHERE kind = 'comment' AND target_id IN (SELECT id FROM comments WHERE author_id = ?1 OR post_id IN (SELECT id FROM posts WHERE author_id = ?1))").bind(user.id),
     env.DB.prepare("UPDATE comments SET text = '' WHERE author_id = ?").bind(
       user.id,
     ),

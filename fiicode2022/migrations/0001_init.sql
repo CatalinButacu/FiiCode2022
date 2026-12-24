@@ -19,7 +19,7 @@ CREATE TABLE sessions (
 CREATE INDEX sessions_user ON sessions(user_id);
 
 CREATE TABLE posts (
-  id INTEGER PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
   author_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   kind TEXT NOT NULL,
   title TEXT NOT NULL,
@@ -34,7 +34,7 @@ CREATE INDEX posts_top ON posts(score DESC, created DESC);
 CREATE INDEX posts_author ON posts(author_id, created DESC);
 
 CREATE TABLE comments (
-  id INTEGER PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
   post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
   author_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
   parent_id INTEGER REFERENCES comments(id) ON DELETE CASCADE,
