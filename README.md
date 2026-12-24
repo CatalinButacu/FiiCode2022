@@ -1,16 +1,24 @@
-# Town Square (from FiiCode 2022)
+# Primăria Demo (FiiCode 2022, Web and Mobile round)
 
-A small social network about problems, wishes and ideas in a town.
-It is not an official service of any town hall.
+A platform where citizens report problems to their town hall. Report. Vote. Solve.
+It is a personal project and not an official service of any town hall.
 
 ## [Open the live demo](https://town-square.butacu-catalin.workers.dev)
 
-- **2022:** an unfinished entry at the FiiCode web contest, by a team of two, Paul and Catalin.
-  The brief is in `readme.pdf`. The 2022 code is in the Git history.
-- **2026:** rebuilt as a working application.
+A guest can try both applications without a password: the citizen app and the
+[town hall panel](https://town-square.butacu-catalin.workers.dev/admin.html).
 
-Accounts, posts, votes, threaded comments, saved posts, following, statuses set by staff,
-reports and an admin page. Not included from the brief: residence checks, photos and video.
+- **2022:** a team of two, Paul and Catalin, built the sign up screen and the menu bar.
+- **2026:** those screens were kept, and the rest of the contest brief (`readme.pdf`) was built behind them.
+
+## What the brief asked, and what works
+
+- Citizens: sign up, residence approval, posts with up to 3 photos in a carousel, votes,
+  threaded comments, favourites, sorting by votes or date.
+- Town hall: a general admin who names one admin for each place, registration requests,
+  moderators, all posts, post status, a list of work in progress or done, reports.
+- Not included: video, and documents as proof of residence. The citizen declares a street
+  and the town admin approves it.
 
 ## Stack
 

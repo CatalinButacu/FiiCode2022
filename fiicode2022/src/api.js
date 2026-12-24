@@ -45,3 +45,21 @@ export async function passwordKey(name, password) {
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
 }
+
+// Makes a photo small in the browser. Drawing it again also drops its location data.
+export async function uploadPhoto(postId, file) {
+  const image = await createImageBitmap(file);
+  const scale = Math.min(1, 1000 / Math.max(image.width, image.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(image.width * scale);
+  canvas.height = Math.round(image.height * scale);
+  canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+  let blob;
+  for (const quality of [0.8, 0.6, 0.4, 0.25]) {
+    blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+    if (blob.size <= 200000) break;
+  }
+  const response = await fetch(`/api/posts/${postId}/photos`, { method: "POST", body: blob });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.error ?? "The photo was not saved.");
+}

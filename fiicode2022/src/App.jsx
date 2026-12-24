@@ -1,8 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
-import { PAUSED, api, passwordKey } from "./api.js";
+import { PAUSED, api, passwordKey, uploadPhoto } from "./api.js";
+import Navbar from "./Components/Navbar.jsx";
+import Form from "./Form.jsx";
+import LoginPage from "./Login.jsx";
 
 const KINDS = ["Problem", "Wish", "Idea"];
 const STATUSES = ["Sent", "Seen", "In progress", "Done"];
+const DEMO = 1;
+// The same build serves both applications of the brief.
+const HALL = window.location.pathname.includes("admin");
+const PAUSE_TEXT =
+  "The free plan limit is reached. The site is read-only for now.";
 
 const when = (time) =>
   new Date(time).toLocaleDateString("en-GB", {
@@ -12,6 +20,15 @@ const when = (time) =>
   });
 const userLink = (name) =>
   name ? <a href={`#/u/${name}`}>{name}</a> : <span>deleted account</span>;
+const general = (me) => me?.role === "admin";
+const takesPart = (me, place) =>
+  general(me) || (me?.residence === "approved" && me.place === place);
+const moderates = (me, place) =>
+  general(me) ||
+  (["admin", "moderator"].includes(me?.duty) && me.place === place);
+const setsStatus = (me, place) =>
+  moderates(me, place) || (me?.duty === "visitor" && place === DEMO);
+const inHall = (me) => general(me) || !!me?.duty;
 
 function useRoute() {
   const [hash, setHash] = useState(window.location.hash);
@@ -44,25 +61,55 @@ function useData(path, report) {
   return [current ? state.data : null, current ? state.error : "", reload];
 }
 
-function Form({ onSubmit, children, className }) {
-  const [busy, setBusy] = useState(false);
-  const submit = async (event) => {
-    event.preventDefault();
-    const form = event.currentTarget;
-    setBusy(true);
-    await onSubmit(Object.fromEntries(new FormData(form)), form);
-    setBusy(false);
-  };
+const Panel = ({ title, children }) => (
+  <section className="panel panel-default">
+    {title && (
+      <div className="panel-heading">
+        <strong>{title}</strong>
+      </div>
+    )}
+    <div className="panel-body">{children}</div>
+  </section>
+);
+
+function Carousel({ ids }) {
+  const [at, setAt] = useState(0);
+  const step = (by) => setAt((at + by + ids.length) % ids.length);
   return (
-    <form className={className} onSubmit={submit}>
-      <fieldset disabled={busy}>{children}</fieldset>
-    </form>
+    <div className="carousel-box">
+      <img
+        src={`/api/media/${ids[at]}`}
+        alt={`Photo ${at + 1} of ${ids.length}`}
+      />
+      {ids.length > 1 && (
+        <div className="row-wrap">
+          <button
+            className="btn btn-default btn-sm"
+            aria-label="Previous photo"
+            onClick={() => step(-1)}
+          >
+            ‹
+          </button>
+          <span>
+            {at + 1} / {ids.length}
+          </span>
+          <button
+            className="btn btn-default btn-sm"
+            aria-label="Next photo"
+            onClick={() => step(1)}
+          >
+            ›
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 
 function PostCard({ post, me, act, after }) {
-  const staff = me && me.role !== "member";
-  const canDelete = me && (me.name === post.author || me.role === "admin");
+  const part = takesPart(me, post.place);
+  const canDelete =
+    me && (me.name === post.author || moderates(me, post.place));
   const vote = (value) =>
     act(
       () =>
@@ -71,39 +118,48 @@ function PostCard({ post, me, act, after }) {
         }),
       after,
     );
+  const button = "btn btn-default btn-sm";
   return (
-    <article className="card post">
-      <div className="votes">
-        <button
-          aria-label="Vote for"
-          aria-pressed={post.mine === 1}
-          onClick={() => vote(1)}
-        >
-          ▲
-        </button>
-        <strong>{post.score}</strong>
-        <button
-          aria-label="Vote against"
-          aria-pressed={post.mine === -1}
-          onClick={() => vote(-1)}
-        >
-          ▼
-        </button>
-      </div>
-      <div className="content">
-        <p className="meta">
-          {post.kind} · {post.status} · {userLink(post.author)} ·{" "}
-          {when(post.created)}
-        </p>
-        <h2>
-          <a href={`#/post/${post.id}`}>{post.title}</a>
-        </h2>
-        <p className="text">{post.text}</p>
-        <div className="row">
-          <a href={`#/post/${post.id}`}>{post.comments} comments</a>
-          {me && (
-            <>
+    <article className="panel panel-default">
+      <div className="panel-body post">
+        <div className="votes">
+          <button
+            className={`${button}${post.mine === 1 ? " active" : ""}`}
+            aria-label="Vote for"
+            aria-pressed={post.mine === 1}
+            disabled={!part}
+            onClick={() => vote(1)}
+          >
+            ▲
+          </button>
+          <strong>{post.score}</strong>
+          <button
+            className={`${button}${post.mine === -1 ? " active" : ""}`}
+            aria-label="Vote against"
+            aria-pressed={post.mine === -1}
+            disabled={!part}
+            onClick={() => vote(-1)}
+          >
+            ▼
+          </button>
+        </div>
+        <div className="content">
+          <p className="text-muted small">
+            <span className="label label-default">{post.status}</span>{" "}
+            {post.kind} · {userLink(post.author)} · {when(post.created)}
+          </p>
+          <h4>
+            <a href={`#/post/${post.id}`}>{post.title}</a>
+          </h4>
+          <p className="text">{post.text}</p>
+          {post.photos && <Carousel ids={String(post.photos).split(",")} />}
+          <div className="row-wrap">
+            <a href={`#/post/${post.id}`}>
+              <i className="fa fa-comment-o"></i> {post.comments} comments
+            </a>
+            {me && (
               <button
+                className={button}
                 aria-pressed={!!post.favourite}
                 onClick={() =>
                   act(
@@ -115,50 +171,55 @@ function PostCard({ post, me, act, after }) {
                   )
                 }
               >
-                {post.favourite ? "★ Saved" : "☆ Save"}
+                {post.favourite ? "★ Favourite" : "☆ Favourite"}
               </button>
+            )}
+            {part && (
               <button
+                className={button}
                 onClick={() =>
                   act(
                     () => api("POST", "/flags", { kind: "post", id: post.id }),
                     after,
-                    "Reported to the admin.",
+                    "Reported to the town hall.",
                   )
                 }
               >
                 Report
               </button>
-            </>
-          )}
-          {canDelete && (
-            <button
-              onClick={() =>
-                window.confirm("Delete this post?") &&
-                act(() => api("DELETE", `/posts/${post.id}`), after)
-              }
-            >
-              Delete
-            </button>
-          )}
-          {staff && (
-            <select
-              aria-label="Status"
-              value={post.status}
-              onChange={(e) =>
-                act(
-                  () =>
-                    api("PUT", `/posts/${post.id}/status`, {
-                      status: e.target.value,
-                    }),
-                  after,
-                )
-              }
-            >
-              {STATUSES.map((status) => (
-                <option key={status}>{status}</option>
-              ))}
-            </select>
-          )}
+            )}
+            {canDelete && (
+              <button
+                className={button}
+                onClick={() =>
+                  window.confirm("Delete this post?") &&
+                  act(() => api("DELETE", `/posts/${post.id}`), after)
+                }
+              >
+                Delete
+              </button>
+            )}
+            {setsStatus(me, post.place) && (
+              <select
+                className="form-control input-sm"
+                aria-label="Status"
+                value={post.status}
+                onChange={(e) =>
+                  act(
+                    () =>
+                      api("PUT", `/posts/${post.id}/status`, {
+                        status: e.target.value,
+                      }),
+                    after,
+                  )
+                }
+              >
+                {STATUSES.map((status) => (
+                  <option key={status}>{status}</option>
+                ))}
+              </select>
+            )}
+          </div>
         </div>
       </div>
     </article>
@@ -176,95 +237,219 @@ function PostList({ query, me, act, report }) {
       {data.posts.map((post) => (
         <PostCard key={post.id} post={post} me={me} act={act} after={reload} />
       ))}
-      <div className="row">
+      <div className="row-wrap">
         {page > 0 && (
-          <button onClick={() => setPage(page - 1)}>Previous page</button>
+          <button className="btn btn-default" onClick={() => setPage(page - 1)}>
+            Previous page
+          </button>
         )}
         {data.more && (
-          <button onClick={() => setPage(page + 1)}>Next page</button>
+          <button className="btn btn-default" onClick={() => setPage(page + 1)}>
+            Next page
+          </button>
         )}
       </div>
     </>
   );
 }
 
-function Feed({ me, act, report, setMe }) {
-  const [sort, setSort] = useState("top");
-  const [feed, setFeed] = useState("all");
-  const [version, setVersion] = useState(0);
-  const send = (fields, form) =>
-    act(
-      () => api("POST", "/posts", fields),
-      () => {
+function PlaceSelect({ places, value, onChange }) {
+  return (
+    <select
+      className="form-control"
+      aria-label="Town"
+      value={value}
+      onChange={(e) => onChange(Number(e.target.value))}
+    >
+      {places.map((place) => (
+        <option key={place.id} value={place.id}>
+          {place.name}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+function NewPost({ me, act, onDone }) {
+  const guest = me.name.startsWith("guest_");
+  const send = (fields, form) => {
+    const files = [...(form.elements.photos?.files ?? [])].slice(0, 3);
+    return act(
+      async () => {
+        const { id } = await api("POST", "/posts", {
+          kind: fields.kind,
+          title: fields.title,
+          text: fields.text,
+        });
+        // The post is saved. A photo that fails is reported, and the others go on.
+        const failed = [];
+        for (const file of files)
+          await uploadPhoto(id, file).catch((error) =>
+            failed.push(error.message),
+          );
+        return failed;
+      },
+      (failed) => {
         form.reset();
-        setSort("new");
-        setFeed("all");
-        setVersion((v) => v + 1);
+        onDone();
+        if (failed.length)
+          throw new Error(`The post is published. ${failed[0]}`);
       },
     );
+  };
   return (
-    <>
-      {me ? (
-        <Form className="card stack" onSubmit={send}>
-          <h2>New post</h2>
-          <select name="kind" aria-label="Kind">
-            {KINDS.map((kind) => (
-              <option key={kind}>{kind}</option>
-            ))}
-          </select>
-          <input
-            name="title"
-            placeholder="Title"
-            aria-label="Title"
-            maxLength={80}
-            required
-          />
-          <textarea
-            name="text"
-            placeholder="What happens, and where?"
-            aria-label="Text"
-            maxLength={600}
-            required
-          />
-          <button>Publish</button>
-        </Form>
-      ) : (
-        <section className="card">
-          <h2>Report it. Vote on it. See it done.</h2>
-          <ol>
-            <li>Post a problem, a wish or an idea about your town.</li>
-            <li>Vote and comment on the posts of other people.</li>
-            <li>Staff set the status: Sent, Seen, In progress, Done.</li>
-          </ol>
-          <div className="row">
-            <button onClick={() => act(() => api("POST", "/guest"), (data) => setMe(data.user))}>Try as guest</button>
-            <a href="#/account">Sign in or create an account</a>
-          </div>
-          <p className="meta">A guest needs no password. Guest accounts and their posts are removed after one day.</p>
-        </section>
-      )}
-      <div className="row">
-        <label>
-          Sort{" "}
-          <select value={sort} onChange={(e) => setSort(e.target.value)}>
-            <option value="top">Top</option>
-            <option value="new">New</option>
-          </select>
-        </label>
-        {me && (
-          <label>
-            Show{" "}
-            <select value={feed} onChange={(e) => setFeed(e.target.value)}>
-              <option value="all">Everyone</option>
-              <option value="following">People I follow</option>
-              <option value="favourites">Saved</option>
-            </select>
+    <Panel title={`New post in ${me.placeName}`}>
+      <Form className="stack" onSubmit={send}>
+        <select name="kind" className="form-control" aria-label="Kind">
+          {KINDS.map((kind) => (
+            <option key={kind}>{kind}</option>
+          ))}
+        </select>
+        <input
+          name="title"
+          className="form-control"
+          placeholder="Title"
+          aria-label="Title"
+          maxLength={80}
+          required
+        />
+        <textarea
+          name="text"
+          className="form-control"
+          placeholder="What happens, and where?"
+          aria-label="Description"
+          maxLength={600}
+          required
+        />
+        {guest ? (
+          <p className="text-muted small">Guests cannot add photos.</p>
+        ) : (
+          <label className="small">
+            Photos, at most 3{" "}
+            <input type="file" name="photos" accept="image/*" multiple />
           </label>
         )}
+        <button className="btn btn-primary">Publish</button>
+      </Form>
+    </Panel>
+  );
+}
+
+function Residence({ me, act, refresh }) {
+  if (me.residence === "approved") return null;
+  return (
+    <Panel title="Confirm that you live here">
+      {me.residence === "rejected" && (
+        <p className="text-danger">
+          The town hall did not accept your address. You can send it again.
+        </p>
+      )}
+      {me.residence === "pending" && me.asked ? (
+        <p>
+          Sent. The town hall of {me.placeName} must approve it before you can
+          post, vote or comment.
+        </p>
+      ) : (
+        <Form
+          className="stack"
+          onSubmit={({ statement }) =>
+            act(
+              () => api("PUT", "/me/residence", { statement }),
+              refresh,
+              "Sent to the town hall.",
+            )
+          }
+        >
+          <p>
+            Write your street in {me.placeName}. No number and no documents. It
+            is deleted after the town hall decides.
+          </p>
+          <input
+            name="statement"
+            className="form-control"
+            aria-label="Your street"
+            placeholder="Your street"
+            maxLength={120}
+            required
+          />
+          <button className="btn btn-primary">Send</button>
+        </Form>
+      )}
+    </Panel>
+  );
+}
+
+function Feed({ view, me, places, search, act, report, refresh, guest }) {
+  const [sort, setSort] = useState("top");
+  const [place, setPlace] = useState(me?.place ?? DEMO);
+  const [version, setVersion] = useState(0);
+  const query = new URLSearchParams({ sort, place });
+  if (view === "work") query.set("view", "work");
+  if (view === "favourites") query.set("feed", "favourites");
+  if (search) query.set("q", search);
+  return (
+    <>
+      {!me && view === "" && (
+        <Panel title="Report. Vote. Solve.">
+          <ol>
+            <li>
+              Citizens post a problem, a wish or an idea about their town, with
+              photos.
+            </li>
+            <li>Neighbours vote and comment.</li>
+            <li>
+              The town hall answers and sets the status: Sent, Seen, In
+              progress, Done.
+            </li>
+          </ol>
+          <div className="row-wrap">
+            <button
+              className="btn btn-primary"
+              onClick={() => guest("citizen")}
+            >
+              Try as citizen
+            </button>
+            <button className="btn btn-default" onClick={() => guest("hall")}>
+              Try as town hall
+            </button>
+            <a href="#/login">Sign up or login</a>
+          </div>
+          <p className="text-muted small">
+            A guest needs no password, plays in Demo Town and is removed after a
+            day.
+          </p>
+        </Panel>
+      )}
+      {me && <Residence me={me} act={act} refresh={refresh} />}
+      {me && view === "" && me.residence === "approved" && (
+        <NewPost
+          me={me}
+          act={act}
+          onDone={() => {
+            setSort("new");
+            setPlace(me.place);
+            setVersion((v) => v + 1);
+          }}
+        />
+      )}
+      <div className="row-wrap">
+        {view !== "favourites" && (
+          <PlaceSelect places={places} value={place} onChange={setPlace} />
+        )}
+        <select
+          className="form-control"
+          aria-label="Sort by"
+          value={sort}
+          onChange={(e) => setSort(e.target.value)}
+        >
+          <option value="top">Most votes</option>
+          <option value="new">Newest</option>
+        </select>
+        {search && <span>Search: {search}</span>}
       </div>
       <PostList
-        key={`${sort}-${feed}-${version}`}
-        query={`sort=${sort}&feed=${me ? feed : "all"}`}
+        key={`${query}-${version}`}
+        query={query}
         me={me}
         act={act}
         report={report}
@@ -273,12 +458,31 @@ function Feed({ me, act, report, setMe }) {
   );
 }
 
+function CommentForm({ label, onSubmit }) {
+  return (
+    <Form onSubmit={onSubmit}>
+      <div className="row-wrap">
+        <input
+          name="text"
+          className="form-control"
+          aria-label={label}
+          placeholder={label}
+          maxLength={300}
+          required
+        />
+        <button className="btn btn-primary">Send</button>
+      </div>
+    </Form>
+  );
+}
+
 function Comments({ all, parent, me, act, post, reload }) {
   const [open, setOpen] = useState(null);
+  const part = takesPart(me, post.place);
   const answer = (id) => (fields, form) =>
     act(
       () =>
-        api("POST", `/posts/${post}/comments`, {
+        api("POST", `/posts/${post.id}/comments`, {
           text: fields.text,
           parent: id,
         }),
@@ -294,34 +498,42 @@ function Comments({ all, parent, me, act, post, reload }) {
         .filter((c) => c.parent === parent)
         .map((c) => (
           <li key={c.id}>
-            <p className="meta">
-              {userLink(c.author)} · {when(c.created)}
+            <p className="text-muted small">
+              {userLink(c.author)}{" "}
+              {c.duty && c.duty !== "visitor" && (
+                <span className="label label-info">Town hall</span>
+              )}{" "}
+              · {when(c.created)}
             </p>
             <p className="text">{c.text || <em>Comment removed</em>}</p>
             {me && c.text && (
-              <div className="row">
-                <button
-                  className="link"
-                  onClick={() => setOpen(open === c.id ? null : c.id)}
-                >
-                  Reply
-                </button>
-                <button
-                  className="link"
-                  onClick={() =>
-                    act(
-                      () =>
-                        api("POST", "/flags", { kind: "comment", id: c.id }),
-                      reload,
-                      "Reported to the admin.",
-                    )
-                  }
-                >
-                  Report
-                </button>
-                {(me.name === c.author || me.role === "admin") && (
+              <div className="row-wrap">
+                {part && (
                   <button
-                    className="link"
+                    className="btn btn-link btn-xs"
+                    onClick={() => setOpen(open === c.id ? null : c.id)}
+                  >
+                    Reply
+                  </button>
+                )}
+                {part && (
+                  <button
+                    className="btn btn-link btn-xs"
+                    onClick={() =>
+                      act(
+                        () =>
+                          api("POST", "/flags", { kind: "comment", id: c.id }),
+                        reload,
+                        "Reported to the town hall.",
+                      )
+                    }
+                  >
+                    Report
+                  </button>
+                )}
+                {(me.name === c.author || moderates(me, post.place)) && (
+                  <button
+                    className="btn btn-link btn-xs"
                     onClick={() =>
                       act(() => api("DELETE", `/comments/${c.id}`), reload)
                     }
@@ -348,23 +560,6 @@ function Comments({ all, parent, me, act, post, reload }) {
   );
 }
 
-function CommentForm({ label, onSubmit }) {
-  return (
-    <Form onSubmit={onSubmit}>
-      <div className="row">
-        <input
-          name="text"
-          aria-label={label}
-          placeholder={label}
-          maxLength={300}
-          required
-        />
-        <button>Send</button>
-      </div>
-    </Form>
-  );
-}
-
 function PostPage({ id, me, act, report }) {
   const [data, error, reload] = useData(`/posts/${id}`, report);
   if (error) return <p>{error}</p>;
@@ -380,13 +575,15 @@ function PostPage({ id, me, act, report }) {
   return (
     <>
       <PostCard post={data.post} me={me} act={act} after={reload} />
-      {me && <CommentForm label="Write a comment" onSubmit={send} />}
+      {takesPart(me, data.post.place) && (
+        <CommentForm label="Write a comment" onSubmit={send} />
+      )}
       <Comments
         all={data.comments}
         parent={null}
         me={me}
         act={act}
-        post={data.post.id}
+        post={data.post}
         reload={reload}
       />
     </>
@@ -400,54 +597,37 @@ function Profile({ name, me, act, report }) {
   );
   if (error) return <p>{error}</p>;
   if (!data) return <p>Loading…</p>;
-  const admin = me?.role === "admin" && data.role !== "admin";
-  const change = (body) =>
-    act(() => api("PUT", `/admin/users/${data.name}`, body), reload);
   return (
     <>
-      <section className="card">
-        <h2>{data.name}</h2>
-        <p className="meta">
-          {data.role !== "member" && `${data.role} · `}
-          {data.followers} followers · follows {data.following}
-          {!!data.banned && " · blocked"}
+      <Panel title={data.name}>
+        <p className="text-muted">
+          {data.placeName}
+          {data.duty &&
+            data.duty !== "visitor" &&
+            ` · town hall ${data.duty}`}{" "}
+          · {data.followers} followers · follows {data.following}
         </p>
         <p className="text">{data.bio}</p>
-        <div className="row">
-          {me && me.name !== data.name && (
-            <button
-              onClick={() =>
-                act(
-                  () =>
-                    api("PUT", `/users/${data.name}/follow`, {
-                      on: !data.followed,
-                    }),
-                  reload,
-                )
-              }
-            >
-              {data.followed ? "Unfollow" : "Follow"}
-            </button>
-          )}
-          {admin && (
-            <>
-              <button
-                onClick={() =>
-                  change({ role: data.role === "staff" ? "member" : "staff" })
-                }
-              >
-                {data.role === "staff" ? "Remove staff role" : "Make staff"}
-              </button>
-              <button onClick={() => change({ banned: !data.banned })}>
-                {data.banned ? "Unblock" : "Block"}
-              </button>
-            </>
-          )}
-        </div>
-      </section>
+        {me && me.name !== data.name && (
+          <button
+            className="btn btn-default"
+            onClick={() =>
+              act(
+                () =>
+                  api("PUT", `/users/${data.name}/follow`, {
+                    on: !data.followed,
+                  }),
+                reload,
+              )
+            }
+          >
+            {data.followed ? "Unfollow" : "Follow"}
+          </button>
+        )}
+      </Panel>
       <PostList
         key={data.name}
-        query={`sort=new&author=${data.name}`}
+        query={new URLSearchParams({ sort: "new", author: data.name })}
         me={me}
         act={act}
         report={report}
@@ -456,73 +636,18 @@ function Profile({ name, me, act, report }) {
   );
 }
 
-function Account({ me, act, setMe }) {
-  const [create, setCreate] = useState(false);
-  const enter = (fields) =>
-    act(
-      async () => {
-        const key = await passwordKey(fields.name, fields.password);
-        return api("POST", create ? "/register" : "/login", {
-          name: fields.name,
-          key,
-        });
-      },
-      (data) => {
-        setMe(data.user);
-        window.location.hash = "#/";
-      },
-    );
-  if (!me) {
-    return (
-      <Form className="card stack" onSubmit={enter}>
-        <h2>{create ? "Create an account" : "Sign in"}</h2>
-        <input
-          name="name"
-          placeholder="User name"
-          aria-label="User name"
-          autoComplete="username"
-          pattern="[A-Za-z0-9_]{3,20}"
-          title="3 to 20 letters, digits or _"
-          required
-        />
-        <input
-          name="password"
-          type="password"
-          placeholder="Password"
-          aria-label="Password"
-          autoComplete={create ? "new-password" : "current-password"}
-          minLength={create ? 10 : 1}
-          required
-        />
-        {create && (
-          <p className="meta">
-            At least 10 characters. There is no email, so a lost password cannot
-            be reset.
-          </p>
-        )}
-        <button>{create ? "Create account" : "Sign in"}</button>
-        <button
-          type="button"
-          className="link"
-          onClick={() => setCreate(!create)}
-        >
-          {create ? "I have an account" : "Create an account"}
-        </button>
-      </Form>
-    );
-  }
-  const signOut = () =>
-    act(
-      () => api("POST", "/logout"),
-      () => setMe(null),
-    );
+function Account({ me, act, refresh, signOut }) {
   if (me.name.startsWith("guest_")) {
     return (
-      <section className="card">
-        <h2>You are a guest: {me.name}</h2>
-        <p>This account and its posts are removed after one day. To keep your work, sign out and create an account.</p>
-        <button onClick={signOut}>Sign out</button>
-      </section>
+      <Panel title={`You are a guest: ${me.name}`}>
+        <p>
+          This account and its posts are removed after a day. To keep your work,
+          logout and sign up.
+        </p>
+        <button className="btn btn-default" onClick={signOut}>
+          Logout
+        </button>
+      </Panel>
     );
   }
   const remove = (fields) =>
@@ -532,121 +657,358 @@ function Account({ me, act, setMe }) {
         api("DELETE", "/me", {
           key: await passwordKey(me.name, fields.password),
         }),
-      () => {
-        setMe(null);
-        window.location.hash = "#/";
-      },
+      () => window.location.assign("./"),
     );
   return (
     <>
-      <Form
-        className="card stack"
-        onSubmit={({ bio }) =>
-          act(
-            () => api("PUT", "/me", { bio }),
-            () => setMe({ ...me, bio }),
-            "Saved.",
-          )
-        }
-      >
-        <h2>Signed in as {me.name}</h2>
-        <textarea
-          name="bio"
-          aria-label="About you"
-          placeholder="About you"
-          defaultValue={me.bio}
-          maxLength={200}
-        />
-        <button>Save</button>
-        <button type="button" onClick={signOut}>
-          Sign out
-        </button>
-      </Form>
-      <Form className="card stack" onSubmit={remove}>
-        <h2>Delete account</h2>
-        <input
-          name="password"
-          type="password"
-          aria-label="Your password"
-          placeholder="Your password"
-          required
-        />
-        <button>Delete my account and posts</button>
-      </Form>
+      <Residence me={me} act={act} refresh={refresh} />
+      <Panel title={`Signed in as ${me.name}, ${me.placeName}`}>
+        <Form
+          className="stack"
+          onSubmit={({ bio }) =>
+            act(() => api("PUT", "/me", { bio }), refresh, "Saved.")
+          }
+        >
+          <textarea
+            name="bio"
+            className="form-control"
+            aria-label="About you"
+            placeholder="About you"
+            defaultValue={me.bio}
+            maxLength={200}
+          />
+          <button className="btn btn-primary">Save</button>
+        </Form>
+      </Panel>
+      <Panel title="Delete account">
+        <Form className="stack" onSubmit={remove}>
+          <input
+            name="password"
+            type="password"
+            className="form-control"
+            aria-label="Your password"
+            placeholder="Your password"
+            required
+          />
+          <button className="btn btn-danger">
+            Delete my account and posts
+          </button>
+        </Form>
+      </Panel>
     </>
   );
 }
 
-function Admin({ act, report }) {
-  const [data, error, reload] = useData("/admin/flags", report);
-  if (error) return <p>{error}</p>;
-  if (!data) return <p>Loading…</p>;
+// ---- Town hall --------------------------------------------------------------
+
+function NameForm({ label, button, onName }) {
   return (
-    <section className="card">
-      <h2>Reports</h2>
-      <p className="meta">
-        Rows written today: {data.usage.writes} of {data.limit}. New accounts:{" "}
-        {data.usage.signups}. Database: {Math.round(data.usage.bytes / 1024)}{" "}
-        KB.
-      </p>
+    <Form
+      onSubmit={async ({ name }, form) => {
+        await onName(name.trim());
+        form.reset();
+      }}
+    >
+      <div className="row-wrap">
+        <input
+          name="name"
+          className="form-control"
+          aria-label={label}
+          placeholder={label}
+          maxLength={20}
+          required
+        />
+        <button className="btn btn-default">{button}</button>
+      </div>
+    </Form>
+  );
+}
+
+function Residents({ data, me, act, reload }) {
+  const decide = (name, decision) =>
+    act(() => api("PUT", `/hall/residents/${name}`, { decision }), reload);
+  return (
+    <Panel title="Registration requests">
+      {data.residents.length === 0 && <p>No requests.</p>}
+      {data.residents.map((person) => (
+        <div key={person.name} className="row-wrap">
+          <strong>{person.name}</strong>
+          <span>{person.statement || "no address yet"}</span>
+          {data.canManage && (
+            <>
+              <button
+                className="btn btn-success btn-sm"
+                onClick={() => decide(person.name, "approved")}
+              >
+                Approve
+              </button>
+              <button
+                className="btn btn-default btn-sm"
+                onClick={() => decide(person.name, "rejected")}
+              >
+                Reject
+              </button>
+            </>
+          )}
+        </div>
+      ))}
+      {me.duty === "visitor" && (
+        <p className="text-muted small">
+          A guest can look. The admin of the town approves.
+        </p>
+      )}
+    </Panel>
+  );
+}
+
+function Team({ data, act, reload }) {
+  const moderator = (name, on) =>
+    act(() => api("PUT", `/hall/moderators/${name}`, { on }), reload, "Saved.");
+  const block = (name, on) =>
+    act(
+      () => api("PUT", `/hall/blocked/${name}`, { on }),
+      reload,
+      on ? "Blocked." : "Unblocked.",
+    );
+  return (
+    <>
+      <Panel title="Town hall team">
+        {data.team.length === 0 && <p>Nobody yet.</p>}
+        {data.team.map((person) => (
+          <div key={person.name} className="row-wrap">
+            {userLink(person.name)}{" "}
+            <span className="label label-info">{person.duty}</span>
+            {data.canManage && person.duty === "moderator" && (
+              <button
+                className="btn btn-default btn-sm"
+                onClick={() => moderator(person.name, false)}
+              >
+                Remove
+              </button>
+            )}
+          </div>
+        ))}
+        {data.canManage && (
+          <NameForm
+            label="User name of a new moderator"
+            button="Add moderator"
+            onName={(name) => moderator(name, true)}
+          />
+        )}
+      </Panel>
+      {data.canManage && (
+        <Panel title="Block an account">
+          <NameForm
+            label="User name to block"
+            button="Block"
+            onName={(name) => block(name, true)}
+          />
+          <NameForm
+            label="User name to unblock"
+            button="Unblock"
+            onName={(name) => block(name, false)}
+          />
+        </Panel>
+      )}
+    </>
+  );
+}
+
+function Reports({ data, me, act, reload }) {
+  return (
+    <Panel title="Reports from citizens">
       {data.flags.length === 0 && <p>No reports.</p>}
       {data.flags.map((flag) => (
-        <div key={`${flag.kind}-${flag.id}`} className="card">
-          <p className="meta">
+        <div key={`${flag.kind}-${flag.id}`} className="well well-sm">
+          <p className="small">
             {flag.reports} × {flag.kind} by {userLink(flag.author)}
           </p>
           <p className="text">
             <a href={`#/post/${flag.post}`}>{flag.text}</a>
           </p>
-          <button
-            onClick={() =>
-              act(() => api("DELETE", `/${flag.kind}s/${flag.id}`), reload)
-            }
-          >
-            Delete it
-          </button>
+          {moderates(me, data.place) && (
+            <button
+              className="btn btn-danger btn-sm"
+              onClick={() =>
+                act(() => api("DELETE", `/${flag.kind}s/${flag.id}`), reload)
+              }
+            >
+              Delete it
+            </button>
+          )}
         </div>
       ))}
-    </section>
+      {data.usage && (
+        <p className="text-muted small">
+          Free plan today: {data.usage.writes} of {data.limit} rows written,{" "}
+          {data.usage.signups} new accounts, database{" "}
+          {Math.round(data.usage.bytes / 1024)} KB.
+        </p>
+      )}
+    </Panel>
+  );
+}
+
+function Places({ places, act, reload }) {
+  const [place, setPlace] = useState(places[0]?.id ?? DEMO);
+  return (
+    <>
+      <Panel title="Admin of a place">
+        <div className="row-wrap">
+          <PlaceSelect places={places} value={place} onChange={setPlace} />
+        </div>
+        <NameForm
+          label="User name of the admin"
+          button="Make admin"
+          onName={(name) =>
+            act(
+              () => api("PUT", "/hall/admin", { name, place }),
+              null,
+              "Saved. Each place has one admin.",
+            )
+          }
+        />
+      </Panel>
+      <Panel title="New place">
+        <Form
+          onSubmit={(fields, form) =>
+            act(
+              () => api("POST", "/hall/places", fields),
+              () => {
+                form.reset();
+                return reload();
+              },
+              "Added.",
+            )
+          }
+        >
+          <div className="row-wrap">
+            <input
+              name="name"
+              className="form-control"
+              aria-label="Place name"
+              placeholder="Name"
+              maxLength={40}
+              required
+            />
+            <select
+              name="kind"
+              className="form-control"
+              aria-label="Kind of place"
+            >
+              <option value="county">County</option>
+              <option value="town">Town</option>
+              <option value="commune">Commune</option>
+            </select>
+            <button className="btn btn-default">Add</button>
+          </div>
+        </Form>
+      </Panel>
+    </>
+  );
+}
+
+function Hall({
+  view,
+  me,
+  places,
+  place,
+  setPlace,
+  hall,
+  act,
+  report,
+  reloadHall,
+  reloadPlaces,
+}) {
+  if (!hall) return <p>Loading…</p>;
+  const shared = { data: hall, me, act, reload: reloadHall };
+  return (
+    <>
+      {general(me) && view !== "places" && (
+        <div className="row-wrap">
+          <PlaceSelect places={places} value={place} onChange={setPlace} />
+        </div>
+      )}
+      {view === "residents" ? (
+        <Residents {...shared} />
+      ) : view === "team" ? (
+        <Team {...shared} />
+      ) : view === "reports" ? (
+        <Reports {...shared} />
+      ) : view === "places" && general(me) ? (
+        <Places places={places} act={act} reload={reloadPlaces} />
+      ) : (
+        <>
+          {view === "" && (
+            <div className="row-wrap">
+              {STATUSES.map((status) => (
+                <span key={status} className="well well-sm">
+                  {status}:{" "}
+                  <strong>
+                    {hall.status.find((s) => s.status === status)?.n ?? 0}
+                  </strong>
+                </span>
+              ))}
+            </div>
+          )}
+          <PostList
+            key={`${view}-${place}-${JSON.stringify(hall.status)}`}
+            query={
+              new URLSearchParams({
+                sort: "new",
+                place,
+                ...(view === "work" && { view: "work" }),
+              })
+            }
+            me={me}
+            act={act}
+            report={report}
+          />
+        </>
+      )}
+    </>
   );
 }
 
 function About() {
   return (
-    <section className="card">
-      <h2>About</h2>
+    <Panel title="About">
       <p>
-        A small social network about problems, wishes and ideas in a town. It is
-        a personal project and not an official service of any town hall.
+        A platform where citizens report problems to their town hall. It is a
+        personal project and not an official service of any town hall.
       </p>
       <p>
-        It started at FiiCode 2022, as an unfinished contest entry by a team of
-        two, Paul and Catalin. It was rebuilt in 2026.{" "}
-        <a href="https://github.com/CatalinButacu/FiiCode2022">Source code</a>
+        It started at FiiCode 2022, Web and Mobile round, by a team of two, Paul
+        and Catalin. It was finished in 2026.{" "}
+        <a href="https://github.com/CatalinButacu/FiiCode2022">
+          Source code and contest brief
+        </a>
       </p>
-      <h2>Your data</h2>
+      <h4>Your data</h4>
       <p>
-        Stored: your user name, a hash of your password, and what you post,
-        vote, save and follow. No email, no tracking. A scrambled form of your
-        network address limits new accounts and is removed later. One cookie
-        keeps you signed in. You can delete your account at any time.
+        Stored: your user name, a hash of your password, your town, and what you
+        post, vote and save. Your street is deleted after the town hall decides.
+        No email and no tracking. A scrambled form of your network address
+        limits new accounts. One cookie keeps you signed in. You can delete your
+        account.
       </p>
-      <h2>Rules</h2>
+      <h4>Rules</h4>
       <p>
-        Be kind. Do not post personal data of other people, or anything illegal.
-        The admin can delete posts and block accounts.
+        Be kind. Do not post personal data of other people, faces or number
+        plates in photos, or anything illegal. The town hall can delete posts
+        and block accounts.
       </p>
-      <h2>Free service</h2>
-      <p>
-        It runs on a free plan. When a free limit is reached, it turns read-only or pauses.
-      </p>
-    </section>
+    </Panel>
   );
 }
 
 function App() {
-  const [page, id] = useRoute();
-  const [me, setMe] = useState(null);
+  const [view, id] = useRoute();
+  const [me, setMe] = useState(undefined);
+  const [places, setPlaces] = useState([]);
+  const [hallPlace, setHallPlace] = useState(null);
+  const [hall, setHall] = useState(null);
+  const [search, setSearch] = useState("");
   const [notice, setNotice] = useState("");
   const [limit, setLimit] = useState("");
 
@@ -673,53 +1035,149 @@ function App() {
     [report],
   );
 
-  useEffect(() => {
-    api("GET", "/me").then((data) => {
-      setMe(data.user);
-      if (data.readonly)
-        setLimit(
-          "The free plan limit is reached. The site is read-only for now.",
-        );
-    }, report);
-  }, [report]);
+  const refresh = useCallback(
+    () =>
+      api("GET", "/me").then(
+        (data) => {
+          setMe(data.user);
+          if (data.readonly) setLimit(PAUSE_TEXT);
+        },
+        (error) => {
+          setMe(null);
+          report(error);
+        },
+      ),
+    [report],
+  );
+  const reloadPlaces = useCallback(
+    () => api("GET", "/places").then((data) => setPlaces(data.places), report),
+    [report],
+  );
 
-  useEffect(() => setNotice(""), [page, id]);
+  const place = hallPlace ?? me?.place ?? DEMO;
+  const reloadHall = useCallback(
+    () => api("GET", `/hall?place=${place}`).then(setHall, report),
+    [place, report],
+  );
+
+  useEffect(() => {
+    refresh();
+    reloadPlaces();
+  }, [refresh, reloadPlaces]);
+  useEffect(() => setNotice(""), [view, id]);
+  const staff = HALL && inHall(me);
+  useEffect(() => {
+    if (staff) reloadHall();
+  }, [staff, view, reloadHall]);
+
+  const onUser = (user, as) => {
+    setMe(user);
+    if (as === "hall" && !HALL) window.location.assign("./admin.html");
+    else window.location.hash = "#/";
+  };
+  const guest = (as) =>
+    act(
+      () => api("POST", "/guest", { as }),
+      (data) => onUser(data.user, as),
+    );
+  const signOut = () =>
+    act(
+      () => api("POST", "/logout"),
+      () => window.location.assign("./"),
+    );
+  const onSearch = (text) => {
+    setSearch(text.trim());
+    window.location.hash = "#/";
+  };
+
+  if (me === undefined) return <p className="page">{limit || "Loading…"}</p>;
+  if (view === "login" || (view === "account" && !me)) {
+    return (
+      <LoginPage
+        places={places}
+        act={act}
+        onUser={onUser}
+        notice={notice || limit}
+      />
+    );
+  }
 
   const shared = { me, act, report };
+  let body;
+  if (view === "post")
+    body = <PostPage key={`${id}-${me?.name}`} id={id} {...shared} />;
+  else if (view === "u")
+    body = <Profile key={`${id}-${me?.name}`} name={id} {...shared} />;
+  else if (view === "account")
+    body = <Account me={me} act={act} refresh={refresh} signOut={signOut} />;
+  else if (view === "about") body = <About />;
+  else if (HALL) {
+    body = inHall(me) ? (
+      <Hall
+        view={view}
+        me={me}
+        places={places}
+        place={place}
+        setPlace={setHallPlace}
+        hall={hall}
+        act={act}
+        report={report}
+        reloadHall={reloadHall}
+        reloadPlaces={reloadPlaces}
+      />
+    ) : (
+      <Panel title="Town hall panel">
+        <p>Only the team of a town hall can enter.</p>
+        <div className="row-wrap">
+          <button className="btn btn-primary" onClick={() => guest("hall")}>
+            Look around as a guest
+          </button>
+          <a href="#/login">Login</a>
+        </div>
+      </Panel>
+    );
+  } else {
+    const feed = view === "work" || (view === "favourites" && me) ? view : "";
+    body = (
+      <Feed
+        key={`${feed}-${me?.name}`}
+        view={feed}
+        places={places}
+        search={search}
+        refresh={refresh}
+        guest={guest}
+        {...shared}
+      />
+    );
+  }
+
   return (
     <>
-      <header>
-        <a className="brand" href="#/">
-          Town Square
-        </a>
-        <nav>
-          {me?.role === "admin" && <a href="#/admin">Admin</a>}
-          {me && <a href={`#/u/${me.name}`}>Profile</a>}
-          <a href="#/account">{me ? "Account" : "Sign in"}</a>
-          <a href="#/about">About</a>
-        </nav>
-      </header>
-      <main>
-        <p className="meta">Not an official service of any town hall.</p>
-        {limit && <p className="card warning">{limit}</p>}
+      <Navbar
+        hall={HALL}
+        route={view === "new" ? "" : view}
+        me={me}
+        counts={
+          hall && {
+            residents: hall.residents.length,
+            reports: hall.flags.length,
+          }
+        }
+        onSearch={onSearch}
+        onSignOut={signOut}
+      />
+      <main className="page">
+        <p className="motto">
+          {HALL ? "Town hall panel" : "Report. Vote. Solve."} Not an official
+          service of any town hall.
+        </p>
+        {limit && <p className="alert alert-warning">{limit}</p>}
         {notice && (
-          <p className="card warning" role="status">
+          <p className="alert alert-info" role="status">
             {notice}
           </p>
         )}
-        {page === "post" ? (
-          <PostPage key={`${id}-${me?.name}`} id={id} {...shared} />
-        ) : page === "u" ? (
-          <Profile key={`${id}-${me?.name}`} name={id} {...shared} />
-        ) : page === "account" ? (
-          <Account {...shared} setMe={setMe} />
-        ) : page === "admin" ? (
-          <Admin {...shared} />
-        ) : page === "about" ? (
-          <About />
-        ) : (
-          <Feed key={me?.name} {...shared} setMe={setMe} />
-        )}
+        {body}
       </main>
     </>
   );

@@ -1,135 +1,65 @@
-:root {
-  color-scheme: dark;
-}
-
 body {
-  margin: 0;
-  background: #14162b;
-  color: #f2f2f7;
-  font-family: system-ui, sans-serif;
-  line-height: 1.5;
-}
-
-header,
-main {
-  max-width: 42rem;
-  margin: 0 auto;
-  padding: 0.75rem 1rem;
-}
-
-header,
-nav,
-.row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-header {
-  justify-content: space-between;
-}
-
-a {
-  color: #9fc5ff;
-}
-
-.brand {
-  color: inherit;
-  font-size: 1.25rem;
-  font-weight: 700;
-  text-decoration: none;
-}
-
-h2 {
-  margin: 0.25rem 0;
-  font-size: 1.1rem;
-}
-
-button,
-input,
-select,
-textarea {
-  box-sizing: border-box;
-  min-height: 2.5rem;
-  padding: 0.35rem 0.75rem;
-  border: 1px solid #4a4d7a;
-  border-radius: 0.5rem;
-  background: #23264a;
-  color: inherit;
-  font: inherit;
-}
-
-button {
-  cursor: pointer;
-}
-
-button[aria-pressed="true"] {
-  background: #5b3f95;
-  border-color: #b9a2ee;
-}
-
-button.link {
-  min-height: 1.75rem;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: #9fc5ff;
-}
-
-/* Safari ignores the colours of a native select, so draw the arrow here. */
-select {
-  appearance: none;
-  -webkit-appearance: none;
-  padding-right: 2rem;
-  background-image:
-    linear-gradient(45deg, transparent 50%, currentColor 50%),
-    linear-gradient(135deg, currentColor 50%, transparent 50%);
-  background-position:
-    right 1rem center,
-    right 0.7rem center;
-  background-size: 0.3rem 0.3rem;
-  background-repeat: no-repeat;
+  background: #f4f4f8;
+  overflow-wrap: anywhere;
 }
 
 fieldset {
   display: contents;
 }
 
-.card {
-  margin: 0 0 1rem;
-  padding: 1rem;
-  border: 1px solid #383b63;
-  border-radius: 0.75rem;
-  background: #1c1f3d;
+.page {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 16px;
 }
 
-.stack {
+.motto {
+  color: #6b6b80;
+}
+
+.btn-primary,
+.btn-primary:hover,
+.btn-primary:focus {
+  background: #573b8a;
+  border-color: #573b8a;
+}
+
+a {
+  color: #573b8a;
+}
+
+.row-wrap {
   display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
 }
 
-.meta {
-  margin: 0;
-  color: #b9bbd6;
-  font-size: 0.875rem;
+.row-wrap > .form-control {
+  width: auto;
+  flex: 1;
+  min-width: 140px;
 }
 
-.warning {
-  border-color: #ffb86b;
+.row-wrap > select.form-control {
+  flex: 0 1 200px;
+}
+
+.stack > fieldset > * + * {
+  margin-top: 8px;
 }
 
 .post {
   display: flex;
-  gap: 1rem;
+  gap: 16px;
 }
 
 .votes {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.25rem;
+  gap: 4px;
 }
 
 .content {
@@ -137,29 +67,21 @@ fieldset {
   min-width: 0;
 }
 
-.content,
-.text,
-h2 {
-  overflow-wrap: anywhere;
-}
-
 .text {
   white-space: pre-wrap;
 }
 
-.row {
-  margin: 0.5rem 0;
-}
-
-.row input {
-  flex: 1;
-  min-width: 0;
+.carousel-box img {
+  display: block;
+  width: 100%;
+  max-height: 420px;
+  object-fit: contain;
+  background: #222;
 }
 
 .thread {
-  margin: 0;
-  padding-left: 0.75rem;
-  border-left: 2px solid #383b63;
+  padding-left: 12px;
+  border-left: 2px solid #ddd;
   list-style: none;
 }
 
@@ -167,6 +89,14 @@ h2 {
   display: none;
 }
 
-.thread p {
-  margin: 0;
+.navbar .label {
+  margin-left: 4px;
+}
+
+/* WebKit cuts the text of a select that has top and bottom padding. */
+select.form-control,
+.login-body select {
+  padding-top: 0;
+  padding-bottom: 0;
+  line-height: normal;
 }
