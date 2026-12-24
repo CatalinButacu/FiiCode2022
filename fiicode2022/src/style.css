@@ -20,12 +20,12 @@ fieldset {
 .btn-primary,
 .btn-primary:hover,
 .btn-primary:focus {
-  background: #573b8a;
-  border-color: #573b8a;
+  background: #cc3f2c;
+  border-color: #cc3f2c;
 }
 
 a {
-  color: #573b8a;
+  color: #cc3f2c;
 }
 
 .row-wrap {
@@ -99,4 +99,12 @@ select.form-control,
   padding-top: 0;
   padding-bottom: 0;
   line-height: normal;
+}
+
+.btn-link,
+.btn-link:hover,
+.btn-link:focus,
+a:hover,
+a:focus {
+  color: #a8321f;
 }

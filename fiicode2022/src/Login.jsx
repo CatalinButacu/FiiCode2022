@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import Logo from "./Components/Logo.jsx";
 import Form from "./Form.jsx";
 import "./Login.css";
 
@@ -10,6 +11,7 @@ function LoginPage({ act, onUser, notice }) {
   const enter = (as) => () => act(() => api("POST", "/guest", { as }), (data) => onUser(data.user, as));
   return (
     <div className="login-body">
+      <p className="brand"><Logo />Primăria<b>Iași</b> | Demo app</p>
       <div className="main-log">
         <input type="checkbox" id="chk" aria-hidden="true" />
         <div className="signup">
@@ -32,7 +34,7 @@ function LoginPage({ act, onUser, notice }) {
       </div>
       <div className="below">
         {notice && <p role="status">{notice}</p>}
-        <p><b>PrimăriaIași | Demo app.</b> All accounts are fake and anonymous. Sign up makes a citizen, Login opens the town hall.</p>
+        <p>All accounts are fake and anonymous. Sign up makes a citizen, Login opens the town hall.</p>
         <p><a href="#/">Back to the posts</a></p>
       </div>
     </div>
