@@ -3,7 +3,7 @@
 A small social network about problems, wishes and ideas in a town.
 It is not an official service of any town hall.
 
-**Live:** https://town-square.butacu-catalin.workers.dev
+## [Open the live demo](https://town-square.butacu-catalin.workers.dev)
 
 - **2022:** an unfinished entry at the FiiCode web contest, by a team of two, Paul and Catalin.
   The brief is in `readme.pdf`. The 2022 code is in the Git history.
@@ -15,24 +15,6 @@ reports and an admin page. Not included from the brief: residence checks, photos
 ## Stack
 
 React and Vite for the pages. One Cloudflare Worker for the API. Cloudflare D1 for the data.
-
-## Run on your machine
-
-    cd fiicode2022
-    npm install
-    npm run dev
-    npm test
-
-## Deploy to the Cloudflare free plan
-
-    cd fiicode2022
-    npx wrangler login
-    npx wrangler d1 create town-square     # put the printed id in wrangler.jsonc
-    npm run deploy
-
-Make yourself admin after you create your account on the site:
-
-    npx wrangler d1 execute town-square --remote --command "UPDATE users SET role='admin' WHERE name='YOUR_NAME'"
 
 ## Free plan guard
 
