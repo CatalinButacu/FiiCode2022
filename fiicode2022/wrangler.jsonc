@@ -14,8 +14,7 @@
     {
       "binding": "DB",
       "database_name": "town-square",
-      // Replace with the id that "wrangler d1 create town-square" prints.
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "9e7c2509-ac17-4789-bfab-c802c113e4f3",
       "migrations_dir": "migrations"
     }
   ],
