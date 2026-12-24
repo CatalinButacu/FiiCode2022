@@ -3,6 +3,8 @@
 A small social network about problems, wishes and ideas in a town.
 It is not an official service of any town hall.
 
+**Live:** https://town-square.butacu-catalin.workers.dev
+
 - **2022:** an unfinished entry at the FiiCode web contest, by a team of two, Paul and Catalin.
   The brief is in `readme.pdf`. The 2022 code is in the Git history.
 - **2026:** rebuilt as a working application.
