@@ -1,12 +1,14 @@
-// The API of the social network. Pages are static files; only /api/* comes here.
+// The API of the town hall platform. Pages are static files; only /api/* comes here.
 
 const DAY = 24 * 3600 * 1000;
 const SESSION = 30 * DAY;
 const PAGE = 20;
-export const KINDS = ["Problem", "Wish", "Idea"];
-export const STATUSES = ["Sent", "Seen", "In progress", "Done"];
+const KINDS = ["Problem", "Wish", "Idea"];
+const STATUSES = ["Sent", "Seen", "In progress", "Done"];
 const PER_DAY = { posts: 20, comments: 100, flags: 20 };
 const SIGNUPS_PER_IP = 5;
+const DEMO = 1; // The place where guests play.
+const PHOTO = { bytes: 200_000, perPost: 3, perDay: 10 };
 
 class Fail extends Error {
   constructor(status, message, extra = {}) {
@@ -59,12 +61,9 @@ async function usage(env) {
   return row ?? { writes: 0, signups: 0, bytes: 0 };
 }
 
-function isReadonly(env, used) {
-  return (
-    used.writes >= Number(env.DAILY_WRITE_LIMIT) ||
-    used.bytes >= Number(env.MAX_DB_BYTES)
-  );
-}
+const isReadonly = (env, used) =>
+  used.writes >= Number(env.DAILY_WRITE_LIMIT) ||
+  used.bytes >= Number(env.MAX_DB_BYTES);
 
 // Every change goes through here, so that the rows written are counted.
 async function write(env, statements, signups = 0) {
@@ -102,17 +101,63 @@ async function underDailyLimit(env, table, column, userId) {
 
 async function signupAllowed(env, request) {
   const used = await usage(env);
-  if (used.signups >= Number(env.DAILY_SIGNUP_LIMIT)) throw new Fail(429, "No more new accounts today");
-  const ip = await sha256(`${today()}:${request.headers.get("CF-Connecting-IP") ?? "local"}`);
-  const seen = await env.DB.prepare("SELECT n FROM signup_ips WHERE day = ? AND ip = ?").bind(today(), ip).first();
-  if (seen && seen.n >= SIGNUPS_PER_IP && env.LOCAL !== "1") throw new Fail(429, "Too many new accounts from your network today");
+  if (used.signups >= Number(env.DAILY_SIGNUP_LIMIT))
+    throw new Fail(429, "No more new accounts today");
+  const ip = await sha256(
+    `${today()}:${request.headers.get("CF-Connecting-IP") ?? "local"}`,
+  );
+  const seen = await env.DB.prepare(
+    "SELECT n FROM signup_ips WHERE day = ? AND ip = ?",
+  )
+    .bind(today(), ip)
+    .first();
+  if (seen && seen.n >= SIGNUPS_PER_IP && env.LOCAL !== "1")
+    throw new Fail(429, "Too many new accounts from your network today");
   return ip;
 }
 
 const countSignup = (env, ip) => [
   env.DB.prepare("DELETE FROM signup_ips WHERE day < ?").bind(today()),
-  env.DB.prepare("INSERT INTO signup_ips (day, ip, n) VALUES (?, ?, 1) ON CONFLICT (day, ip) DO UPDATE SET n = n + 1").bind(today(), ip),
+  env.DB.prepare(
+    "INSERT INTO signup_ips (day, ip, n) VALUES (?, ?, 1) ON CONFLICT (day, ip) DO UPDATE SET n = n + 1",
+  ).bind(today(), ip),
 ];
+
+// ---- Who may do what -------------------------------------------------------
+
+const general = (user) => user?.role === "admin";
+const manages = (user, place) =>
+  general(user) || (user?.duty === "admin" && user.place === place);
+const moderates = (user, place) =>
+  manages(user, place) || (user?.duty === "moderator" && user.place === place);
+// A guest of the town hall panel may look at the demo place and move its statuses.
+const hallViewer = (user, place) =>
+  moderates(user, place) || (user?.duty === "visitor" && place === DEMO);
+
+const must = (user) => {
+  if (!user) throw new Fail(401, "Sign in first");
+  return user;
+};
+const allow = (ok) => {
+  if (!ok) throw new Fail(403, "Not allowed");
+};
+// Only approved residents take part, and only in their own place.
+function resident(user, place) {
+  must(user);
+  if (general(user)) return;
+  if (user.residence !== "approved")
+    throw new Fail(403, "The town hall has not approved your residence yet");
+  if (user.place !== place)
+    throw new Fail(403, "You can take part only in your own town");
+}
+
+const USER_FIELDS = `u.id, u.name, u.role, u.bio, u.duty, u.place_id AS place, u.residence,
+  (SELECT name FROM places WHERE id = u.place_id) AS placeName, u.statement <> '' AS asked`;
+const publicUser = ({ id, ...user }) => user;
+const userByName = (env, name) =>
+  env.DB.prepare(`SELECT ${USER_FIELDS} FROM users u WHERE u.name = ?`)
+    .bind(name)
+    .first();
 
 // ---- Sessions --------------------------------------------------------------
 
@@ -130,8 +175,7 @@ async function currentUser(env, request) {
   const token = cookieToken(request);
   if (!token) return null;
   return env.DB.prepare(
-    `SELECT u.id, u.name, u.role, u.bio FROM sessions s JOIN users u ON u.id = s.user_id
-     WHERE s.token = ? AND s.expires > ? AND u.banned = 0`,
+    `SELECT ${USER_FIELDS} FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires > ? AND u.banned = 0`,
   )
     .bind(await sha256(token), Date.now())
     .first();
@@ -152,12 +196,25 @@ async function openSession(env, url, user, statements = [], signups = 0) {
     ],
     signups,
   );
-  return reply(
-    { user: { name: user.name, role: user.role, bio: user.bio } },
-    200,
-    { "Set-Cookie": cookie(url, token, SESSION / 1000) },
-  );
+  return reply({ user: publicUser(user) }, 200, {
+    "Set-Cookie": cookie(url, token, SESSION / 1000),
+  });
 }
+
+// One list of statements removes an account, for people who leave and for old guests.
+const removal = (env, id) => [
+  env.DB.prepare(
+    "UPDATE posts SET score = score - (SELECT value FROM votes WHERE post_id = posts.id AND user_id = ?1) WHERE id IN (SELECT post_id FROM votes WHERE user_id = ?1)",
+  ).bind(id),
+  env.DB.prepare(
+    "DELETE FROM flags WHERE kind = 'post' AND target_id IN (SELECT id FROM posts WHERE author_id = ?1)",
+  ).bind(id),
+  env.DB.prepare(
+    "DELETE FROM flags WHERE kind = 'comment' AND target_id IN (SELECT id FROM comments WHERE author_id = ?1 OR post_id IN (SELECT id FROM posts WHERE author_id = ?1))",
+  ).bind(id),
+  env.DB.prepare("UPDATE comments SET text = '' WHERE author_id = ?").bind(id),
+  env.DB.prepare("DELETE FROM users WHERE id = ?").bind(id),
+];
 
 // ---- Routes ----------------------------------------------------------------
 
@@ -170,28 +227,31 @@ const route = (method, path, handler, options = {}) =>
     ...options,
   });
 
-const must = (user) => {
-  if (!user) throw new Fail(401, "Sign in first");
-  return user;
-};
-const mustBe = (user, ...roles) => {
-  if (!roles.includes(must(user).role)) throw new Fail(403, "Not allowed");
-  return user;
-};
-
 route("GET", "/me", async ({ env, user }) =>
   reply({
-    user: user && { name: user.name, role: user.role, bio: user.bio },
+    user: user && publicUser(user),
     readonly: isReadonly(env, await usage(env)),
   }),
 );
+
+route("GET", "/places", async ({ env }) => {
+  const { results } = await env.DB.prepare(
+    "SELECT id, name, kind FROM places ORDER BY id LIMIT 200",
+  ).all();
+  return reply({ places: results });
+});
 
 route("POST", "/register", async ({ env, url, body, request }) => {
   const name = text(body.name, 20, "User name");
   if (!/^[A-Za-z0-9_]{3,20}$/.test(name))
     throw new Fail(400, "User name: 3 to 20 letters, digits or _");
-  if (/^guest_/i.test(name)) throw new Fail(400, "Names that start with guest_ are reserved");
+  if (/^guest_/i.test(name))
+    throw new Fail(400, "Names that start with guest_ are reserved");
   const key = passwordKey(body.key);
+  const place = await env.DB.prepare("SELECT id FROM places WHERE id = ?")
+    .bind(Number(body.place) || 0)
+    .first();
+  if (!place || place.id === DEMO) throw new Fail(400, "Choose your town");
   const ip = await signupAllowed(env, request);
   if (
     await env.DB.prepare("SELECT 1 FROM users WHERE name = ?")
@@ -203,46 +263,71 @@ route("POST", "/register", async ({ env, url, body, request }) => {
   const salt = random(16);
   await write(env, [
     env.DB.prepare(
-      "INSERT INTO users (name, salt, hash, created) VALUES (?, ?, ?, ?)",
-    ).bind(name, salt, await sha256(salt + key), Date.now()),
+      "INSERT INTO users (name, salt, hash, created, place_id, residence) VALUES (?, ?, ?, ?, ?, 'pending')",
+    ).bind(name, salt, await sha256(salt + key), Date.now(), place.id),
     ...countSignup(env, ip),
   ]);
-  const user = await env.DB.prepare(
-    "SELECT id, name, role, bio FROM users WHERE name = ?",
-  )
-    .bind(name)
-    .first();
-  return openSession(env, url, user, [], 1);
+  return openSession(env, url, await userByName(env, name), [], 1);
 });
+
+// A visitor tries the site with one click, as a citizen or in the town hall panel.
+route(
+  "POST",
+  "/guest",
+  async ({ env, url, request, body }) => {
+    const ip = await signupAllowed(env, request);
+    const old = await env.DB.prepare(
+      "SELECT id FROM users WHERE name LIKE 'guest!_%' ESCAPE '!' AND created < ? LIMIT 3",
+    )
+      .bind(Date.now() - DAY)
+      .all();
+    const name = `guest_${random(4)}`;
+    await write(env, [
+      ...old.results.flatMap((row) => removal(env, row.id)),
+      env.DB.prepare(
+        "INSERT INTO users (name, salt, hash, created, duty) VALUES (?, '', '', ?, ?)",
+      ).bind(name, Date.now(), body.as === "hall" ? "visitor" : ""),
+      ...countSignup(env, ip),
+    ]);
+    return openSession(env, url, await userByName(env, name), [], 1);
+  },
+  { guarded: true },
+);
 
 route("POST", "/login", async ({ env, url, body }) => {
   const name = text(body.name, 20, "User name");
   const key = passwordKey(body.key);
-  const user = await env.DB.prepare("SELECT * FROM users WHERE name = ?")
+  const secret = await env.DB.prepare(
+    "SELECT id, salt, hash, failed, locked_until, banned FROM users WHERE name = ?",
+  )
     .bind(name)
     .first();
   const wrong = new Fail(401, "Wrong user name or password");
-  if (!user) throw wrong;
-  if (user.locked_until > Date.now())
+  if (!secret) throw wrong;
+  if (secret.locked_until > Date.now())
     throw new Fail(429, "Too many tries. Wait 15 minutes.");
-  if (user.hash !== (await sha256(user.salt + key))) {
-    const failed = user.failed + 1;
+  if (secret.hash !== (await sha256(secret.salt + key))) {
+    const failed = secret.failed + 1;
     await write(env, [
       env.DB.prepare(
         "UPDATE users SET failed = ?, locked_until = ? WHERE id = ?",
       ).bind(
         failed >= 10 ? 0 : failed,
         failed >= 10 ? Date.now() + 15 * 60 * 1000 : 0,
-        user.id,
+        secret.id,
       ),
     ]);
     throw wrong;
   }
-  if (user.banned) throw new Fail(403, "This account is blocked");
-  const reset = user.failed
-    ? [env.DB.prepare("UPDATE users SET failed = 0 WHERE id = ?").bind(user.id)]
+  if (secret.banned) throw new Fail(403, "This account is blocked");
+  const reset = secret.failed
+    ? [
+        env.DB.prepare("UPDATE users SET failed = 0 WHERE id = ?").bind(
+          secret.id,
+        ),
+      ]
     : [];
-  return openSession(env, url, user, reset);
+  return openSession(env, url, await userByName(env, name), reset);
 });
 
 route("POST", "/logout", async ({ env, url, request }) => {
@@ -273,17 +358,23 @@ route(
   { guarded: true },
 );
 
-const removal = (env, id) => [
-    env.DB.prepare(
-      "UPDATE posts SET score = score - (SELECT value FROM votes WHERE post_id = posts.id AND user_id = ?1) WHERE id IN (SELECT post_id FROM votes WHERE user_id = ?1)",
-    ).bind(id),
-    env.DB.prepare("DELETE FROM flags WHERE kind = 'post' AND target_id IN (SELECT id FROM posts WHERE author_id = ?1)").bind(id),
-    env.DB.prepare("DELETE FROM flags WHERE kind = 'comment' AND target_id IN (SELECT id FROM comments WHERE author_id = ?1 OR post_id IN (SELECT id FROM posts WHERE author_id = ?1))").bind(id),
-    env.DB.prepare("UPDATE comments SET text = '' WHERE author_id = ?").bind(
-      id,
-    ),
-    env.DB.prepare("DELETE FROM users WHERE id = ?").bind(id),
-];
+route(
+  "PUT",
+  "/me/residence",
+  async ({ env, user, body }) => {
+    must(user);
+    if (user.residence === "approved")
+      throw new Fail(400, "Your residence is already approved");
+    const statement = text(body.statement, 120, "Address");
+    await write(env, [
+      env.DB.prepare(
+        "UPDATE users SET statement = ?, residence = 'pending' WHERE id = ?",
+      ).bind(statement, user.id),
+    ]);
+    return reply({});
+  },
+  { guarded: true },
+);
 
 // Not guarded: people can remove their data even when the site is read-only.
 route("DELETE", "/me", async ({ env, url, user, body }) => {
@@ -297,37 +388,29 @@ route("DELETE", "/me", async ({ env, url, user, body }) => {
   return reply({}, 200, { "Set-Cookie": cookie(url, "", 0) });
 });
 
-// A visitor tries the site with one click. A guest has no password and lasts one day.
-route("POST", "/guest", async ({ env, url, request }) => {
-  const ip = await signupAllowed(env, request);
-  const old = await env.DB.prepare("SELECT id FROM users WHERE name LIKE 'guest!_%' ESCAPE '!' AND created < ? LIMIT 3").bind(Date.now() - DAY).all();
-  const name = `guest_${random(4)}`;
-  await write(env, [
-    ...old.results.flatMap((row) => removal(env, row.id)),
-    env.DB.prepare("INSERT INTO users (name, salt, hash, created) VALUES (?, '', '', ?)").bind(name, Date.now()),
-    ...countSignup(env, ip),
-  ]);
-  const user = await env.DB.prepare("SELECT id, name, role, bio FROM users WHERE name = ?").bind(name).first();
-  return openSession(env, url, user, [], 1);
-}, { guarded: true });
+// ---- Posts -----------------------------------------------------------------
 
-const POST_FIELDS = `p.id, p.kind, p.title, p.text, p.status, p.score, p.comments, p.created, u.name AS author,
-  COALESCE(v.value, 0) AS mine, f.post_id IS NOT NULL AS favourite`;
+const POST_FIELDS = `p.id, p.kind, p.title, p.text, p.status, p.score, p.comments, p.created, u.name AS author, p.place_id AS place,
+  COALESCE(v.value, 0) AS mine, f.post_id IS NOT NULL AS favourite, (SELECT group_concat(id) FROM photos WHERE post_id = p.id) AS photos`;
 const POST_FROM = `FROM posts p JOIN users u ON u.id = p.author_id
   LEFT JOIN votes v ON v.post_id = p.id AND v.user_id = ?1
   LEFT JOIN favourites f ON f.post_id = p.id AND f.user_id = ?1`;
 
 route("GET", "/posts", async ({ env, url, user }) => {
   const query = url.searchParams;
-  const me = user?.id ?? 0;
   const page = Math.min(
     Math.max(Number.parseInt(query.get("page") ?? "0", 10) || 0, 0),
     25,
   );
   const feed = query.get("feed") ?? "all";
   const where = [];
-  const args = [me];
-  if (feed === "following") {
+  const args = [user?.id ?? 0];
+  const bind = (value) => `?${args.push(value)}`;
+  if (query.get("author")) {
+    where.push(
+      `p.author_id = (SELECT id FROM users WHERE name = ${bind(query.get("author"))})`,
+    );
+  } else if (feed === "following") {
     must(user);
     where.push(
       "p.author_id IN (SELECT followee_id FROM follows WHERE follower_id = ?1)",
@@ -335,18 +418,20 @@ route("GET", "/posts", async ({ env, url, user }) => {
   } else if (feed === "favourites") {
     must(user);
     where.push("p.id IN (SELECT post_id FROM favourites WHERE user_id = ?1)");
-  }
-  if (query.get("author")) {
-    args.push(query.get("author"));
+  } else {
     where.push(
-      `p.author_id = (SELECT id FROM users WHERE name = ?${args.length})`,
+      `p.place_id = ${bind(Number(query.get("place")) || user?.place || DEMO)}`,
     );
   }
+  if (query.get("view") === "work")
+    where.push("p.status IN ('In progress', 'Done')");
+  const search = (query.get("q") ?? "").slice(0, 40).replace(/[%_!]/g, "!$&");
+  if (search) where.push(`p.title LIKE ${bind(`%${search}%`)} ESCAPE '!'`);
+
   const top = query.get("sort") === "top";
   const select = (extra, order, limit, offset) =>
     env.DB.prepare(
-      `SELECT ${POST_FIELDS} ${POST_FROM} ${[...where, ...extra].length ? `WHERE ${[...where, ...extra].join(" AND ")}` : ""}
-      ORDER BY ${order} LIMIT ${limit} OFFSET ${offset}`,
+      `SELECT ${POST_FIELDS} ${POST_FROM} WHERE ${[...where, ...extra].join(" AND ")} ORDER BY ${order} LIMIT ${limit} OFFSET ${offset}`,
     ).bind(...args);
 
   const { results } = await select(
@@ -374,7 +459,7 @@ route("GET", "/posts", async ({ env, url, user }) => {
 
 async function findPost(env, id) {
   const post = await env.DB.prepare(
-    "SELECT id, author_id FROM posts WHERE id = ?",
+    "SELECT id, author_id, place_id AS place FROM posts WHERE id = ?",
   )
     .bind(Number(id) || 0)
     .first();
@@ -386,15 +471,15 @@ route(
   "POST",
   "/posts",
   async ({ env, user, body }) => {
-    must(user);
+    resident(user, user?.place);
     if (!KINDS.includes(body.kind)) throw new Fail(400, "Unknown kind");
     const title = text(body.title, 80, "Title");
     const content = text(body.text, 600, "Text");
     await underDailyLimit(env, "posts", "author_id", user.id);
     const [result] = await write(env, [
       env.DB.prepare(
-        "INSERT INTO posts (author_id, kind, title, text, created) VALUES (?, ?, ?, ?, ?)",
-      ).bind(user.id, body.kind, title, content, Date.now()),
+        "INSERT INTO posts (author_id, place_id, kind, title, text, created) VALUES (?, ?, ?, ?, ?, ?)",
+      ).bind(user.id, user.place, body.kind, title, content, Date.now()),
     ]);
     return reply({ id: result.meta.last_row_id }, 201);
   },
@@ -409,7 +494,7 @@ route("GET", "/posts/:id", async ({ env, user, params }) => {
     .first();
   if (!post) throw new Fail(404, "This post does not exist");
   const { results } = await env.DB.prepare(
-    `SELECT c.id, c.parent_id AS parent, c.text, c.created, u.name AS author FROM comments c
+    `SELECT c.id, c.parent_id AS parent, c.text, c.created, u.name AS author, u.duty FROM comments c
      LEFT JOIN users u ON u.id = c.author_id WHERE c.post_id = ? ORDER BY c.id LIMIT 300`,
   )
     .bind(post.id)
@@ -420,8 +505,7 @@ route("GET", "/posts/:id", async ({ env, user, params }) => {
 route("DELETE", "/posts/:id", async ({ env, user, params }) => {
   must(user);
   const post = await findPost(env, params.id);
-  if (post.author_id !== user.id && user.role !== "admin")
-    throw new Fail(403, "Not allowed");
+  allow(post.author_id === user.id || moderates(user, post.place));
   await write(env, [
     env.DB.prepare(
       "DELETE FROM flags WHERE kind = 'comment' AND target_id IN (SELECT id FROM comments WHERE post_id = ?)",
@@ -434,6 +518,62 @@ route("DELETE", "/posts/:id", async ({ env, user, params }) => {
   return reply({});
 });
 
+// The browser has already made the photo small. Only JPEG bytes are accepted.
+route(
+  "POST",
+  "/posts/:id/photos",
+  async ({ env, user, params, body }) => {
+    must(user);
+    const post = await findPost(env, params.id);
+    resident(user, post.place);
+    allow(post.author_id === user.id && !user.name.startsWith("guest_"));
+    const bytes = new Uint8Array(body);
+    if (
+      bytes.length > PHOTO.bytes ||
+      bytes[0] !== 0xff ||
+      bytes[1] !== 0xd8 ||
+      bytes[2] !== 0xff
+    ) {
+      throw new Fail(400, "A photo must be a JPEG under 200 KB");
+    }
+    const onPost = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM photos WHERE post_id = ?",
+    )
+      .bind(post.id)
+      .first();
+    if (onPost.n >= PHOTO.perPost)
+      throw new Fail(429, `A post has at most ${PHOTO.perPost} photos`);
+    const inDay = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM photos ph JOIN posts p ON p.id = ph.post_id WHERE p.author_id = ? AND ph.created > ?",
+    )
+      .bind(user.id, Date.now() - DAY)
+      .first();
+    if (inDay.n >= PHOTO.perDay)
+      throw new Fail(429, `Limit: ${PHOTO.perDay} photos in 24 hours`);
+    await write(env, [
+      env.DB.prepare(
+        "INSERT INTO photos (post_id, data, created) VALUES (?, ?, ?)",
+      ).bind(post.id, body, Date.now()),
+    ]);
+    return reply({}, 201);
+  },
+  { guarded: true, raw: true },
+);
+
+route("GET", "/media/:id", async ({ env, params }) => {
+  const row = await env.DB.prepare("SELECT data FROM photos WHERE id = ?")
+    .bind(Number(params.id) || 0)
+    .first();
+  if (!row) throw new Fail(404, "This photo does not exist");
+  return new Response(new Uint8Array(row.data), {
+    headers: {
+      "Content-Type": "image/jpeg",
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "public, max-age=86400",
+    },
+  });
+});
+
 route(
   "PUT",
   "/posts/:id/vote",
@@ -442,6 +582,7 @@ route(
     if (![-1, 0, 1].includes(body.value))
       throw new Fail(400, "A vote is -1, 0 or 1");
     const post = await findPost(env, params.id);
+    resident(user, post.place);
     // One transaction: move the score by the difference, then store the vote.
     await write(env, [
       env.DB.prepare(
@@ -482,9 +623,10 @@ route(
   "PUT",
   "/posts/:id/status",
   async ({ env, user, params, body }) => {
-    mustBe(user, "staff", "admin");
+    must(user);
     if (!STATUSES.includes(body.status)) throw new Fail(400, "Unknown status");
     const post = await findPost(env, params.id);
+    allow(hallViewer(user, post.place));
     await write(env, [
       env.DB.prepare("UPDATE posts SET status = ? WHERE id = ?").bind(
         body.status,
@@ -502,6 +644,7 @@ route(
   async ({ env, user, params, body }) => {
     must(user);
     const post = await findPost(env, params.id);
+    resident(user, post.place);
     const content = text(body.text, 300, "Comment");
     let parent = null;
     if (body.parent != null) {
@@ -531,13 +674,12 @@ route(
 route("DELETE", "/comments/:id", async ({ env, user, params }) => {
   must(user);
   const comment = await env.DB.prepare(
-    "SELECT id, author_id FROM comments WHERE id = ?",
+    "SELECT c.id, c.author_id, p.place_id AS place FROM comments c JOIN posts p ON p.id = c.post_id WHERE c.id = ?",
   )
     .bind(Number(params.id) || 0)
     .first();
   if (!comment) throw new Fail(404, "This comment does not exist");
-  if (comment.author_id !== user.id && user.role !== "admin")
-    throw new Fail(403, "Not allowed");
+  allow(comment.author_id === user.id || moderates(user, comment.place));
   await write(env, [
     env.DB.prepare(
       "DELETE FROM flags WHERE kind = 'comment' AND target_id = ?",
@@ -549,9 +691,11 @@ route("DELETE", "/comments/:id", async ({ env, user, params }) => {
   return reply({});
 });
 
+// ---- People ----------------------------------------------------------------
+
 route("GET", "/users/:name", async ({ env, user, params }) => {
   const row = await env.DB.prepare(
-    `SELECT u.name, u.bio, u.role, u.banned,
+    `SELECT u.name, u.bio, u.role, u.duty, u.banned, u.place_id AS place, (SELECT name FROM places WHERE id = u.place_id) AS placeName,
        (SELECT COUNT(*) FROM follows WHERE followee_id = u.id) AS followers,
        (SELECT COUNT(*) FROM follows WHERE follower_id = u.id) AS following,
        EXISTS (SELECT 1 FROM follows WHERE follower_id = ?1 AND followee_id = u.id) AS followed
@@ -560,7 +704,7 @@ route("GET", "/users/:name", async ({ env, user, params }) => {
     .bind(user?.id ?? 0, decodeURIComponent(params.name))
     .first();
   if (!row) throw new Fail(404, "This user does not exist");
-  if (user?.role !== "admin") delete row.banned;
+  if (!manages(user, row.place)) delete row.banned;
   return reply(row);
 });
 
@@ -590,11 +734,15 @@ route(
     must(user);
     if (!["post", "comment"].includes(body.kind))
       throw new Fail(400, "Unknown kind");
-    const table = body.kind === "post" ? "posts" : "comments";
-    const row = await env.DB.prepare(`SELECT id FROM ${table} WHERE id = ?`)
+    const sql =
+      body.kind === "post"
+        ? "SELECT id, place_id AS place FROM posts WHERE id = ?"
+        : "SELECT c.id, p.place_id AS place FROM comments c JOIN posts p ON p.id = c.post_id WHERE c.id = ?";
+    const row = await env.DB.prepare(sql)
       .bind(Number(body.id) || 0)
       .first();
     if (!row) throw new Fail(404, "Nothing to report");
+    resident(user, row.place);
     await underDailyLimit(env, "flags", "user_id", user.id);
     await write(env, [
       env.DB.prepare(
@@ -606,52 +754,167 @@ route(
   { guarded: true },
 );
 
-route("GET", "/admin/flags", async ({ env, user }) => {
-  mustBe(user, "admin");
-  const { results } = await env.DB.prepare(
-    `SELECT f.kind, f.target_id AS id, COUNT(*) AS reports,
-       COALESCE(p.id, c.post_id) AS post, COALESCE(p.title, c.text) AS text, u.name AS author
-     FROM flags f
-     LEFT JOIN posts p ON f.kind = 'post' AND p.id = f.target_id
-     LEFT JOIN comments c ON f.kind = 'comment' AND c.id = f.target_id
-     LEFT JOIN users u ON u.id = COALESCE(p.author_id, c.author_id)
-     GROUP BY f.kind, f.target_id ORDER BY reports DESC LIMIT 50`,
-  ).all();
+// ---- Town hall -------------------------------------------------------------
+
+route("GET", "/hall", async ({ env, url, user }) => {
+  must(user);
+  const place = Number(url.searchParams.get("place")) || user.place;
+  allow(hallViewer(user, place));
+  const [residents, team, status, flags] = await env.DB.batch([
+    env.DB.prepare(
+      "SELECT name, statement FROM users WHERE place_id = ? AND residence = 'pending' AND banned = 0 ORDER BY created LIMIT 50",
+    ).bind(place),
+    env.DB.prepare(
+      "SELECT name, duty FROM users WHERE place_id = ? AND duty IN ('admin', 'moderator') ORDER BY duty, name LIMIT 50",
+    ).bind(place),
+    env.DB.prepare(
+      "SELECT status, COUNT(*) AS n FROM posts WHERE place_id = ? GROUP BY status",
+    ).bind(place),
+    env.DB.prepare(
+      `SELECT f.kind, f.target_id AS id, COUNT(*) AS reports, p.id AS post, COALESCE(c.text, p.title) AS text, u.name AS author
+       FROM flags f
+       LEFT JOIN comments c ON f.kind = 'comment' AND c.id = f.target_id
+       JOIN posts p ON p.id = CASE f.kind WHEN 'post' THEN f.target_id ELSE c.post_id END
+       LEFT JOIN users u ON u.id = COALESCE(c.author_id, p.author_id)
+       WHERE p.place_id = ? GROUP BY f.kind, f.target_id ORDER BY reports DESC LIMIT 50`,
+    ).bind(place),
+  ]);
   return reply({
-    flags: results,
-    usage: await usage(env),
+    place,
+    residents: residents.results,
+    team: team.results,
+    status: status.results,
+    flags: flags.results,
+    canManage: manages(user, place),
+    usage: general(user) ? await usage(env) : null,
     limit: Number(env.DAILY_WRITE_LIMIT),
   });
 });
 
-route("PUT", "/admin/users/:name", async ({ env, user, params, body }) => {
-  mustBe(user, "admin");
+async function findUser(env, name) {
   const other = await env.DB.prepare(
-    "SELECT id, role, banned FROM users WHERE name = ?",
+    "SELECT id, role, duty, residence, place_id AS place FROM users WHERE name = ?",
   )
-    .bind(params.name)
+    .bind(String(name ?? ""))
     .first();
   if (!other) throw new Fail(404, "This user does not exist");
-  if (other.role === "admin")
-    throw new Fail(403, "An admin cannot be changed here");
-  const role = body.role ?? other.role;
-  if (!["member", "staff"].includes(role)) throw new Fail(400, "Unknown role");
-  const banned =
-    body.banned === undefined ? other.banned : Number(Boolean(body.banned));
+  return other;
+}
+
+route(
+  "PUT",
+  "/hall/residents/:name",
+  async ({ env, user, params, body }) => {
+    must(user);
+    const other = await findUser(env, params.name);
+    allow(manages(user, other.place));
+    if (!["approved", "rejected"].includes(body.decision))
+      throw new Fail(400, "Unknown decision");
+    // The address is not needed after the decision, so it is deleted.
+    await write(env, [
+      env.DB.prepare(
+        "UPDATE users SET residence = ?, statement = '' WHERE id = ?",
+      ).bind(body.decision, other.id),
+    ]);
+    return reply({});
+  },
+  { guarded: true },
+);
+
+route(
+  "PUT",
+  "/hall/moderators/:name",
+  async ({ env, user, params, body }) => {
+    must(user);
+    const other = await findUser(env, params.name);
+    allow(
+      manages(user, other.place) &&
+        other.role !== "admin" &&
+        other.duty !== "admin",
+    );
+    if (body.on && other.residence !== "approved")
+      throw new Fail(400, "Approve this resident first");
+    await write(env, [
+      env.DB.prepare("UPDATE users SET duty = ? WHERE id = ?").bind(
+        body.on ? "moderator" : "",
+        other.id,
+      ),
+    ]);
+    return reply({});
+  },
+  { guarded: true },
+);
+
+route("PUT", "/hall/blocked/:name", async ({ env, user, params, body }) => {
+  must(user);
+  const other = await findUser(env, params.name);
+  allow(
+    manages(user, other.place) &&
+      other.role !== "admin" &&
+      (general(user) || other.duty !== "admin"),
+  );
   const statements = [
-    env.DB.prepare("UPDATE users SET role = ?, banned = ? WHERE id = ?").bind(
-      role,
-      banned,
+    env.DB.prepare("UPDATE users SET banned = ? WHERE id = ?").bind(
+      Number(Boolean(body.on)),
       other.id,
     ),
   ];
-  if (banned)
+  if (body.on)
     statements.push(
       env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(other.id),
     );
   await write(env, statements);
   return reply({});
 });
+
+// The general admin gives each place its one admin.
+route(
+  "PUT",
+  "/hall/admin",
+  async ({ env, user, body }) => {
+    allow(general(user));
+    const other = await findUser(env, body.name);
+    const place = await env.DB.prepare("SELECT id FROM places WHERE id = ?")
+      .bind(Number(body.place) || 0)
+      .first();
+    if (!place) throw new Fail(404, "This place does not exist");
+    await write(env, [
+      env.DB.prepare(
+        "UPDATE users SET duty = '' WHERE place_id = ? AND duty = 'admin'",
+      ).bind(place.id),
+      env.DB.prepare(
+        "UPDATE users SET duty = 'admin', place_id = ?, residence = 'approved', statement = '' WHERE id = ?",
+      ).bind(place.id, other.id),
+    ]);
+    return reply({});
+  },
+  { guarded: true },
+);
+
+route(
+  "POST",
+  "/hall/places",
+  async ({ env, user, body }) => {
+    allow(general(user));
+    const name = text(body.name, 40, "Name");
+    if (!["county", "town", "commune"].includes(body.kind))
+      throw new Fail(400, "Unknown kind");
+    if (
+      await env.DB.prepare("SELECT 1 FROM places WHERE name = ?")
+        .bind(name)
+        .first()
+    )
+      throw new Fail(409, "This place exists");
+    await write(env, [
+      env.DB.prepare("INSERT INTO places (name, kind) VALUES (?, ?)").bind(
+        name,
+        body.kind,
+      ),
+    ]);
+    return reply({}, 201);
+  },
+  { guarded: true },
+);
 
 export default {
   async fetch(request, env) {
@@ -669,15 +932,21 @@ export default {
         // A change must come from a page of this site.
         if (request.headers.get("Origin") !== url.origin)
           throw new Fail(403, "Wrong origin");
-        const raw = await request.text();
-        if (raw.length > 4000) throw new Fail(413, "Too large");
-        try {
-          body = raw ? JSON.parse(raw) : {};
-        } catch {
-          throw new Fail(400, "Not valid JSON");
+        if (found.raw) {
+          if (Number(request.headers.get("Content-Length")) > PHOTO.bytes)
+            throw new Fail(413, "A photo must be a JPEG under 200 KB");
+          body = await request.arrayBuffer();
+        } else {
+          const raw = await request.text();
+          if (raw.length > 4000) throw new Fail(413, "Too large");
+          try {
+            body = raw ? JSON.parse(raw) : {};
+          } catch {
+            throw new Fail(400, "Not valid JSON");
+          }
+          if (typeof body !== "object" || body === null)
+            throw new Fail(400, "Not valid JSON");
         }
-        if (typeof body !== "object" || body === null)
-          throw new Fail(400, "Not valid JSON");
       }
 
       const user = await currentUser(env, request);
