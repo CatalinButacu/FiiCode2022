@@ -1,8 +1,7 @@
 /* JS - Navbar */
 import React from 'react';
 import './Navbar.css';
-import 'https://ajax.googleapis.com/ajax/libs/jquery/1.12.4/jquery.min.js';
-import 'https://maxcdn.bootstrapcdn.com/bootstrap/3.3.7/js/bootstrap.min.js';
+import avatar from '../Images/MaleAvatar.svg';
 
 function NavbarHeader(){
     return(
@@ -23,7 +22,7 @@ function MainNavBar(){
             <li><a href="#">Home</a></li>
             <li><a href="#">About</a></li>
             <li className="dropdown">
-                <a data-toggle="dropdown" class="dropdown-toggle" href="#">Services <b className="caret"></b></a>
+                <a data-toggle="dropdown" className="dropdown-toggle" href="#">Services <b className="caret"></b></a>
                 <ul className="dropdown-menu">
                     <li><a href="#">Web Design</a></li>
                     <li><a href="#">Web Development</a></li>
@@ -44,7 +43,7 @@ function Profile(){
             <a href="#" className="nav-item nav-link notifications"><i className="fa fa-bell-o"></i><span className="badge">1</span></a>
             <a href="#" className="nav-item nav-link messages"><i className="fa fa-envelope-o"></i><span className="badge">10</span></a>
             <div className="nav-item dropdown">
-                <a href="#" data-toggle="dropdown" className="nav-link dropdown-toggle user-action"><img src="../Images/MaleAvatar.svg" className="avatar" alt="Avatar"/> <b className="caret">Name</b></a>
+                <a href="#" data-toggle="dropdown" className="nav-link dropdown-toggle user-action"><img src={avatar} className="avatar" alt="Avatar"/> <b className="caret">Name</b></a>
                 <div className="dropdown-menu">
                     <a href="#" className="dropdown-item"><i className="fa fa-user-o"></i> Profile</a>
                     <a href="#" className="dropdown-item"><i className="fa fa-calendar-o"></i> Calendar</a>
@@ -60,7 +59,7 @@ function SecondNavBar(){
     return(
         <ul className="nav navbar-nav navbar-right">
             <li className="navbar-form-wrapper">
-                <form className="navbar-form form-inline navbar-right">
+                <form onSubmit={(event) => event.preventDefault()} className="navbar-form form-inline navbar-right">
                     <div className="input-group search-box">
                         <input type="text" id="search" className="form-control" placeholder="Search Here..." />
                         <span className="input-group-addon"><i className="material-icons">&#xE8B6;</i></span>
