@@ -1,0 +1,47 @@
+export const PAUSED = "paused";
+
+// A reply that is not from our API means that the free daily limit stopped the Worker.
+export async function api(method, path, body) {
+  let response;
+  try {
+    response = await fetch(`/api${path}`, {
+      method,
+      headers: body ? { "Content-Type": "application/json" } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new Error("No connection. Try again.");
+  }
+  const data = await response.json().catch(() => null);
+  if (response.ok && data) return data;
+  const error = new Error(
+    data?.error ?? "The service is paused. Try again after 00:00 UTC.",
+  );
+  error.name = !data || data.paused ? PAUSED : "Error";
+  throw error;
+}
+
+// The slow hashing runs here: the free plan gives the server very little time.
+export async function passwordKey(name, password) {
+  const encode = (value) => new TextEncoder().encode(value);
+  const material = await crypto.subtle.importKey(
+    "raw",
+    encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      hash: "SHA-256",
+      salt: encode(`town-square:${name.trim().toLowerCase()}`),
+      iterations: 600000,
+    },
+    material,
+    256,
+  );
+  return [...new Uint8Array(bits)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
