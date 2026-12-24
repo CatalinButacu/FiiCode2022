@@ -131,3 +131,18 @@ details {
   flex: 1;
   min-width: 0;
 }
+
+/* Safari ignores the colours of a native select, so draw the arrow here. */
+.demo select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 2rem;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: right 1rem center, right 0.7rem center;
+  background-size: 0.3rem 0.3rem;
+  background-repeat: no-repeat;
+}
+
+:root {
+  color-scheme: dark;
+}
