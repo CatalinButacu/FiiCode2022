@@ -255,6 +255,18 @@ test("reports on a deleted account go away with it", async () => {
   assert.deepEqual((await root("GET", "/admin/flags")).flags, []);
 });
 
+test("a visitor can try the site as a guest, and old guests are removed", async () => {
+  const visitor = client();
+  const { user } = await visitor("POST", "/guest");
+  assert.match(user.name, /^guest_[0-9a-f]{8}$/);
+  assert.equal((await visitor("POST", "/posts", { kind: "Idea", title: "Hello", text: "Hello." })).status, 201);
+  assert.equal((await client()("POST", "/register", { name: "guest_me", key: KEY })).status, 400);
+  assert.equal((await client()("POST", "/login", { name: user.name, key: KEY })).status, 401);
+  sql(`UPDATE users SET created = 0 WHERE name = '${user.name}'`);
+  await client()("POST", "/guest");
+  assert.equal((await client()("GET", `/users/${user.name}`)).status, 404);
+});
+
 test("the site turns read-only when the daily budget is used", async () => {
   sql(
     `UPDATE usage SET writes = 70000 WHERE day = '${new Date().toISOString().slice(0, 10)}'`,

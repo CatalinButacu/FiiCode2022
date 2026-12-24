@@ -100,6 +100,20 @@ async function underDailyLimit(env, table, column, userId) {
     throw new Fail(429, `Limit: ${PER_DAY[table]} ${table} in 24 hours`);
 }
 
+async function signupAllowed(env, request) {
+  const used = await usage(env);
+  if (used.signups >= Number(env.DAILY_SIGNUP_LIMIT)) throw new Fail(429, "No more new accounts today");
+  const ip = await sha256(`${today()}:${request.headers.get("CF-Connecting-IP") ?? "local"}`);
+  const seen = await env.DB.prepare("SELECT n FROM signup_ips WHERE day = ? AND ip = ?").bind(today(), ip).first();
+  if (seen && seen.n >= SIGNUPS_PER_IP && env.LOCAL !== "1") throw new Fail(429, "Too many new accounts from your network today");
+  return ip;
+}
+
+const countSignup = (env, ip) => [
+  env.DB.prepare("DELETE FROM signup_ips WHERE day < ?").bind(today()),
+  env.DB.prepare("INSERT INTO signup_ips (day, ip, n) VALUES (?, ?, 1) ON CONFLICT (day, ip) DO UPDATE SET n = n + 1").bind(today(), ip),
+];
+
 // ---- Sessions --------------------------------------------------------------
 
 const cookieToken = (request) =>
@@ -176,20 +190,9 @@ route("POST", "/register", async ({ env, url, body, request }) => {
   const name = text(body.name, 20, "User name");
   if (!/^[A-Za-z0-9_]{3,20}$/.test(name))
     throw new Fail(400, "User name: 3 to 20 letters, digits or _");
+  if (/^guest_/i.test(name)) throw new Fail(400, "Names that start with guest_ are reserved");
   const key = passwordKey(body.key);
-  const used = await usage(env);
-  if (used.signups >= Number(env.DAILY_SIGNUP_LIMIT))
-    throw new Fail(429, "No more new accounts today");
-  const ip = await sha256(
-    `${today()}:${request.headers.get("CF-Connecting-IP") ?? "local"}`,
-  );
-  const seen = await env.DB.prepare(
-    "SELECT n FROM signup_ips WHERE day = ? AND ip = ?",
-  )
-    .bind(today(), ip)
-    .first();
-  if (seen && seen.n >= SIGNUPS_PER_IP && env.LOCAL !== "1")
-    throw new Fail(429, "Too many new accounts from your network today");
+  const ip = await signupAllowed(env, request);
   if (
     await env.DB.prepare("SELECT 1 FROM users WHERE name = ?")
       .bind(name)
@@ -202,10 +205,7 @@ route("POST", "/register", async ({ env, url, body, request }) => {
     env.DB.prepare(
       "INSERT INTO users (name, salt, hash, created) VALUES (?, ?, ?, ?)",
     ).bind(name, salt, await sha256(salt + key), Date.now()),
-    env.DB.prepare("DELETE FROM signup_ips WHERE day < ?").bind(today()),
-    env.DB.prepare(
-      "INSERT INTO signup_ips (day, ip, n) VALUES (?, ?, 1) ON CONFLICT (day, ip) DO UPDATE SET n = n + 1",
-    ).bind(today(), ip),
+    ...countSignup(env, ip),
   ]);
   const user = await env.DB.prepare(
     "SELECT id, name, role, bio FROM users WHERE name = ?",
@@ -273,6 +273,18 @@ route(
   { guarded: true },
 );
 
+const removal = (env, id) => [
+    env.DB.prepare(
+      "UPDATE posts SET score = score - (SELECT value FROM votes WHERE post_id = posts.id AND user_id = ?1) WHERE id IN (SELECT post_id FROM votes WHERE user_id = ?1)",
+    ).bind(id),
+    env.DB.prepare("DELETE FROM flags WHERE kind = 'post' AND target_id IN (SELECT id FROM posts WHERE author_id = ?1)").bind(id),
+    env.DB.prepare("DELETE FROM flags WHERE kind = 'comment' AND target_id IN (SELECT id FROM comments WHERE author_id = ?1 OR post_id IN (SELECT id FROM posts WHERE author_id = ?1))").bind(id),
+    env.DB.prepare("UPDATE comments SET text = '' WHERE author_id = ?").bind(
+      id,
+    ),
+    env.DB.prepare("DELETE FROM users WHERE id = ?").bind(id),
+];
+
 // Not guarded: people can remove their data even when the site is read-only.
 route("DELETE", "/me", async ({ env, url, user, body }) => {
   must(user);
@@ -281,19 +293,23 @@ route("DELETE", "/me", async ({ env, url, user, body }) => {
     .first();
   if (row.hash !== (await sha256(row.salt + passwordKey(body.key))))
     throw new Fail(403, "Wrong password");
-  await write(env, [
-    env.DB.prepare(
-      "UPDATE posts SET score = score - (SELECT value FROM votes WHERE post_id = posts.id AND user_id = ?1) WHERE id IN (SELECT post_id FROM votes WHERE user_id = ?1)",
-    ).bind(user.id),
-    env.DB.prepare("DELETE FROM flags WHERE kind = 'post' AND target_id IN (SELECT id FROM posts WHERE author_id = ?1)").bind(user.id),
-    env.DB.prepare("DELETE FROM flags WHERE kind = 'comment' AND target_id IN (SELECT id FROM comments WHERE author_id = ?1 OR post_id IN (SELECT id FROM posts WHERE author_id = ?1))").bind(user.id),
-    env.DB.prepare("UPDATE comments SET text = '' WHERE author_id = ?").bind(
-      user.id,
-    ),
-    env.DB.prepare("DELETE FROM users WHERE id = ?").bind(user.id),
-  ]);
+  await write(env, removal(env, user.id));
   return reply({}, 200, { "Set-Cookie": cookie(url, "", 0) });
 });
+
+// A visitor tries the site with one click. A guest has no password and lasts one day.
+route("POST", "/guest", async ({ env, url, request }) => {
+  const ip = await signupAllowed(env, request);
+  const old = await env.DB.prepare("SELECT id FROM users WHERE name LIKE 'guest!_%' ESCAPE '!' AND created < ? LIMIT 3").bind(Date.now() - DAY).all();
+  const name = `guest_${random(4)}`;
+  await write(env, [
+    ...old.results.flatMap((row) => removal(env, row.id)),
+    env.DB.prepare("INSERT INTO users (name, salt, hash, created) VALUES (?, '', '', ?)").bind(name, Date.now()),
+    ...countSignup(env, ip),
+  ]);
+  const user = await env.DB.prepare("SELECT id, name, role, bio FROM users WHERE name = ?").bind(name).first();
+  return openSession(env, url, user, [], 1);
+}, { guarded: true });
 
 const POST_FIELDS = `p.id, p.kind, p.title, p.text, p.status, p.score, p.comments, p.created, u.name AS author,
   COALESCE(v.value, 0) AS mine, f.post_id IS NOT NULL AS favourite`;

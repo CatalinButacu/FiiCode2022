@@ -188,7 +188,7 @@ function PostList({ query, me, act, report }) {
   );
 }
 
-function Feed({ me, act, report }) {
+function Feed({ me, act, report, setMe }) {
   const [sort, setSort] = useState("top");
   const [feed, setFeed] = useState("all");
   const [version, setVersion] = useState(0);
@@ -229,10 +229,19 @@ function Feed({ me, act, report }) {
           <button>Publish</button>
         </Form>
       ) : (
-        <p className="card">
-          <a href="#/account">Sign in or create an account</a> to post, vote and
-          comment.
-        </p>
+        <section className="card">
+          <h2>Report it. Vote on it. See it done.</h2>
+          <ol>
+            <li>Post a problem, a wish or an idea about your town.</li>
+            <li>Vote and comment on the posts of other people.</li>
+            <li>Staff set the status: Sent, Seen, In progress, Done.</li>
+          </ol>
+          <div className="row">
+            <button onClick={() => act(() => api("POST", "/guest"), (data) => setMe(data.user))}>Try as guest</button>
+            <a href="#/account">Sign in or create an account</a>
+          </div>
+          <p className="meta">A guest needs no password. Guest accounts and their posts are removed after one day.</p>
+        </section>
       )}
       <div className="row">
         <label>
@@ -507,6 +516,15 @@ function Account({ me, act, setMe }) {
       () => api("POST", "/logout"),
       () => setMe(null),
     );
+  if (me.name.startsWith("guest_")) {
+    return (
+      <section className="card">
+        <h2>You are a guest: {me.name}</h2>
+        <p>This account and its posts are removed after one day. To keep your work, sign out and create an account.</p>
+        <button onClick={signOut}>Sign out</button>
+      </section>
+    );
+  }
   const remove = (fields) =>
     window.confirm("Delete your account and all your posts?") &&
     act(
@@ -700,7 +718,7 @@ function App() {
         ) : page === "about" ? (
           <About />
         ) : (
-          <Feed key={me?.name} {...shared} />
+          <Feed key={me?.name} {...shared} setMe={setMe} />
         )}
       </main>
     </>
