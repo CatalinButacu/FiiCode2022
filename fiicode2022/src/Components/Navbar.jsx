@@ -41,7 +41,7 @@ function Navbar({ hall, route, me, counts, onSearch, onSignOut }) {
   return (
     <nav className="navbar navbar-default">
       <div className="navbar-header">
-        <a className="navbar-brand" href="#/"><Logo />Primăria<b>Demo</b></a>
+        <a className="navbar-brand" href="#/"><Logo />Primăria<b>Iași</b> <small>| Demo app</small></a>
         <button type="button" className="navbar-toggle" aria-label="Menu" aria-expanded={open} onClick={() => setOpen(!open)}>
           <span className="icon-bar"></span>
           <span className="icon-bar"></span>

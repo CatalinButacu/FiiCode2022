@@ -20,7 +20,11 @@
   ],
   // The site turns read-only before the free plan is used up
   // (100,000 rows written a day, 500 MB for each database).
+  // Every night at 03:00 UTC the demo is reset.
+  "triggers": { "crons": ["0 3 * * *"] },
   "vars": {
+    // "demo": visitors are anonymous guests. No sign up, no passwords, no uploads.
+    "ACCOUNTS": "demo",
     "DAILY_WRITE_LIMIT": "70000",
     "DAILY_SIGNUP_LIMIT": "200",
     "MAX_DB_BYTES": "400000000"

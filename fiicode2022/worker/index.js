@@ -6,7 +6,8 @@ const PAGE = 20;
 const KINDS = ["Problem", "Wish", "Idea"];
 const STATUSES = ["Sent", "Seen", "In progress", "Done"];
 const PER_DAY = { posts: 20, comments: 100, flags: 20 };
-const SIGNUPS_PER_IP = 5;
+const SIGNUPS_PER_IP = 20;
+const FLAGS_TO_REMOVE = 3; // Nobody moderates the demo day and night.
 const DEMO = 1; // The place where guests play.
 const PHOTO = { bytes: 200_000, perPost: 3, perDay: 10 };
 
@@ -21,7 +22,7 @@ class Fail extends Error {
 const reply = (data, status = 200, headers = {}) =>
   Response.json(data, {
     status,
-    headers: { "Cache-Control": "no-store", ...headers },
+    headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex, nofollow", ...headers },
   });
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -36,7 +37,8 @@ const random = (size) => hex(crypto.getRandomValues(new Uint8Array(size)));
 
 function text(value, max, name, { empty = false } = {}) {
   if (typeof value !== "string") throw new Fail(400, `${name} is missing`);
-  const clean = value.trim();
+  const clean = value.replace(/[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, "").trim();
+  if (/https?:|www\.|\b[a-z0-9-]+\.(com|net|org|ro|ru|io|xyz|top|info|zip)\b/i.test(clean)) throw new Fail(400, `${name}: links are not allowed`);
   if (!clean && !empty) throw new Fail(400, `${name} is empty`);
   if (clean.length > max)
     throw new Fail(400, `${name} is longer than ${max} characters`);
@@ -269,6 +271,7 @@ route("POST", "/register", async ({ env, url, body, request }) => {
   ]);
   return openSession(env, url, await userByName(env, name), [], 1);
 });
+routes.at(-1).full = true;
 
 // A visitor tries the site with one click, as a citizen or in the town hall panel.
 route(
@@ -329,6 +332,7 @@ route("POST", "/login", async ({ env, url, body }) => {
     : [];
   return openSession(env, url, await userByName(env, name), reset);
 });
+routes.at(-1).full = true;
 
 route("POST", "/logout", async ({ env, url, request }) => {
   const token = cookieToken(request);
@@ -375,6 +379,7 @@ route(
   },
   { guarded: true },
 );
+routes.at(-1).full = true;
 
 // Not guarded: people can remove their data even when the site is read-only.
 route("DELETE", "/me", async ({ env, url, user, body }) => {
@@ -559,6 +564,7 @@ route(
   },
   { guarded: true, raw: true },
 );
+routes.at(-1).full = true;
 
 route("GET", "/media/:id", async ({ env, params }) => {
   const row = await env.DB.prepare("SELECT data FROM photos WHERE id = ?")
@@ -749,6 +755,13 @@ route(
         "INSERT OR IGNORE INTO flags (kind, target_id, user_id, created) VALUES (?, ?, ?, ?)",
       ).bind(body.kind, row.id, user.id, Date.now()),
     ]);
+  const { n } = await env.DB.prepare("SELECT COUNT(*) AS n FROM flags WHERE kind = ? AND target_id = ?").bind(body.kind, row.id).first();
+  if (n >= FLAGS_TO_REMOVE && env.ACCOUNTS !== "full") {
+    const sql = body.kind === "post"
+      ? "DELETE FROM posts WHERE id = ? AND author_id <> (SELECT id FROM users WHERE name = 'demo')"
+      : "UPDATE comments SET text = '' WHERE id = ?";
+    await write(env, [env.DB.prepare(sql).bind(row.id)]);
+  }
     return reply({}, 201);
   },
   { guarded: true },
@@ -916,7 +929,29 @@ route(
   { guarded: true },
 );
 
+// Each night the demo goes back to its examples: nothing that visitors wrote stays.
+async function reset(env) {
+  const demo = "(SELECT id FROM users WHERE name = 'demo')";
+  await env.DB.batch(
+    [
+      "DELETE FROM flags",
+      `DELETE FROM comments WHERE author_id IS NOT ${demo} OR parent_id IS NOT NULL`,
+      "DELETE FROM votes",
+      "DELETE FROM favourites",
+      "DELETE FROM follows",
+      `DELETE FROM posts WHERE author_id IS NOT ${demo}`,
+      "DELETE FROM users WHERE name NOT IN ('demo', 'demo_neighbour')",
+      "UPDATE posts SET score = 0, comments = (SELECT COUNT(*) FROM comments WHERE post_id = posts.id)",
+      "UPDATE posts SET status = CASE kind WHEN 'Problem' THEN 'In progress' WHEN 'Wish' THEN 'Seen' ELSE 'Sent' END",
+      "DELETE FROM signup_ips",
+    ].map((sql) => env.DB.prepare(sql)),
+  );
+}
+
 export default {
+  async scheduled(event, env) {
+    if (env.ACCOUNTS !== "full") await reset(env);
+  },
   async fetch(request, env) {
     const url = new URL(request.url);
     try {
@@ -925,7 +960,7 @@ export default {
         (r) =>
           r.method === request.method && (match = r.pattern.exec(url.pathname)),
       );
-      if (!found) throw new Fail(404, "Not found");
+      if (!found || (found.full && env.ACCOUNTS !== "full")) throw new Fail(404, "Not found");
 
       let body = {};
       if (request.method !== "GET") {

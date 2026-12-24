@@ -1,7 +1,7 @@
 export const PAUSED = "paused";
 
 // A reply that is not from our API means that the free daily limit stopped the Worker.
-export async function api(method, path, body) {
+export async function api(method, path, body, retried = false) {
   let response;
   try {
     response = await fetch(`/api${path}`, {
@@ -11,6 +11,11 @@ export async function api(method, path, body) {
     });
   } catch {
     throw new Error("No connection. Try again.");
+  }
+  // Nobody needs to sign up: the first change creates an anonymous guest.
+  if (response.status === 401 && method !== "GET" && !retried) {
+    await api("POST", "/guest", { as: "citizen" }, true);
+    return api(method, path, body, true);
   }
   const data = await response.json().catch(() => null);
   if (response.ok && data) return data;

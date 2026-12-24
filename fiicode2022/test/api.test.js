@@ -18,7 +18,7 @@ before(async () => {
   rmSync(STATE, { recursive: true, force: true });
   run(`d1 migrations apply town-square --local --persist-to ${STATE}`);
   server = spawn(
-    `npx wrangler dev --port ${PORT} --ip 127.0.0.1 --persist-to ${STATE} --var LOCAL:1`,
+    `npx wrangler dev --port ${PORT} --ip 127.0.0.1 --persist-to ${STATE} --var LOCAL:1 --var ACCOUNTS:full`,
     { shell: true, stdio: "ignore" },
   );
   for (let i = 0; i < 60; i++) {

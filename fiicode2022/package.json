@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vite build && wrangler d1 migrations apply town-square --local && wrangler dev --var LOCAL:1",
     "build": "vite build",
-    "test": "node --test test/api.test.js",
+    "test": "node --test test/api.test.js && node --test test/demo.test.js",
     "deploy": "vite build && wrangler d1 migrations apply town-square --remote && wrangler deploy"
   },
   "dependencies": {

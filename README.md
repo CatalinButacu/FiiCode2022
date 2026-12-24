@@ -1,24 +1,23 @@
-# Primăria Demo (FiiCode 2022, Web and Mobile round)
+# PrimăriaIași | Demo app (FiiCode 2022, Web and Mobile round)
 
 A platform where citizens report problems to their town hall. Report. Vote. Solve.
-It is a personal project and not an official service of any town hall.
+It is a demo and not an official service of any town hall. All accounts are fake and anonymous,
+and everything visitors write is removed every night.
 
 ## [Open the live demo](https://town-square.butacu-catalin.workers.dev)
 
-A guest can try both applications without a password: the citizen app and the
-[town hall panel](https://town-square.butacu-catalin.workers.dev/admin.html).
+No sign up is needed. There is also a [town hall panel](https://town-square.butacu-catalin.workers.dev/admin.html).
 
 - **2022:** a team of two, Paul and Catalin, built the sign up screen and the menu bar.
 - **2026:** those screens were kept, and the rest of the contest brief (`readme.pdf`) was built behind them.
 
 ## What the brief asked, and what works
 
-- Citizens: sign up, residence approval, posts with up to 3 photos in a carousel, votes,
+- Citizens: posts, votes,
   threaded comments, favourites, sorting by votes or date.
 - Town hall: a general admin who names one admin for each place, registration requests,
   moderators, all posts, post status, a list of work in progress or done, reports.
-- Not included: video, and documents as proof of residence. The citizen declares a street
-  and the town admin approves it.
+- Off in the public demo, but in the code and its tests: real accounts, residence approval and photos.
 
 ## Stack
 

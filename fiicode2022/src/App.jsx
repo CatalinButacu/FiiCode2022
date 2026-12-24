@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { PAUSED, api, passwordKey, uploadPhoto } from "./api.js";
 import Navbar from "./Components/Navbar.jsx";
 import Form from "./Form.jsx";
@@ -9,8 +9,9 @@ const STATUSES = ["Sent", "Seen", "In progress", "Done"];
 const DEMO = 1;
 // The same build serves both applications of the brief.
 const HALL = window.location.pathname.includes("admin");
-const PAUSE_TEXT =
-  "The free plan limit is reached. The site is read-only for now.";
+// Someone who only looks. The first change creates an anonymous guest (see api.js).
+const VISITOR = { name: "", place: DEMO, residence: "approved", duty: "", role: "member" };
+const PAUSE_TEXT = "The free plan limit is reached. The site is read-only for now.";
 
 const when = (time) =>
   new Date(time).toLocaleDateString("en-GB", {
@@ -271,7 +272,7 @@ function PlaceSelect({ places, value, onChange }) {
 }
 
 function NewPost({ me, act, onDone }) {
-  const guest = me.name.startsWith("guest_");
+  const guest = !me.name || me.name.startsWith("guest_");
   const send = (fields, form) => {
     const files = [...(form.elements.photos?.files ?? [])].slice(0, 3);
     return act(
@@ -298,7 +299,7 @@ function NewPost({ me, act, onDone }) {
     );
   };
   return (
-    <Panel title={`New post in ${me.placeName}`}>
+    <Panel title="New post">
       <Form className="stack" onSubmit={send}>
         <select name="kind" className="form-control" aria-label="Kind">
           {KINDS.map((kind) => (
@@ -322,7 +323,7 @@ function NewPost({ me, act, onDone }) {
           required
         />
         {guest ? (
-          <p className="text-muted small">Guests cannot add photos.</p>
+          <p className="text-muted small">Photos are off in this demo.</p>
         ) : (
           <label className="small">
             Photos, at most 3{" "}
@@ -379,9 +380,9 @@ function Residence({ me, act, refresh }) {
   );
 }
 
-function Feed({ view, me, places, search, act, report, refresh, guest }) {
+function Feed({ view, me, signedIn, search, act, report, refresh, guest }) {
   const [sort, setSort] = useState("top");
-  const [place, setPlace] = useState(me?.place ?? DEMO);
+  const place = me.place;
   const [version, setVersion] = useState(0);
   const query = new URLSearchParams({ sort, place });
   if (view === "work") query.set("view", "work");
@@ -389,7 +390,7 @@ function Feed({ view, me, places, search, act, report, refresh, guest }) {
   if (search) query.set("q", search);
   return (
     <>
-      {!me && view === "" && (
+      {!signedIn && view === "" && (
         <Panel title="Report. Vote. Solve.">
           <ol>
             <li>
@@ -403,39 +404,24 @@ function Feed({ view, me, places, search, act, report, refresh, guest }) {
             </li>
           </ol>
           <div className="row-wrap">
-            <button
-              className="btn btn-primary"
-              onClick={() => guest("citizen")}
-            >
-              Try as citizen
-            </button>
-            <button className="btn btn-default" onClick={() => guest("hall")}>
-              Try as town hall
-            </button>
+            <button className="btn btn-default" onClick={() => guest("hall")}>Try as town hall</button>
             <a href="#/login">Sign up or login</a>
           </div>
-          <p className="text-muted small">
-            A guest needs no password, plays in Demo Town and is removed after a
-            day.
-          </p>
+          <p className="text-muted small">No account is needed: write below. All accounts are anonymous, and the demo is reset every night.</p>
         </Panel>
       )}
-      {me && <Residence me={me} act={act} refresh={refresh} />}
-      {me && view === "" && me.residence === "approved" && (
+      {<Residence me={me} act={act} refresh={refresh} />}
+      {view === "" && me.residence === "approved" && (
         <NewPost
           me={me}
           act={act}
           onDone={() => {
             setSort("new");
-            setPlace(me.place);
             setVersion((v) => v + 1);
           }}
         />
       )}
       <div className="row-wrap">
-        {view !== "favourites" && (
-          <PlaceSelect places={places} value={place} onChange={setPlace} />
-        )}
         <select
           className="form-control"
           aria-label="Sort by"
@@ -641,8 +627,7 @@ function Account({ me, act, refresh, signOut }) {
     return (
       <Panel title={`You are a guest: ${me.name}`}>
         <p>
-          This account and its posts are removed after a day. To keep your work,
-          logout and sign up.
+          This anonymous account and what it wrote are removed at night.
         </p>
         <button className="btn btn-default" onClick={signOut}>
           Logout
@@ -986,18 +971,11 @@ function About() {
       </p>
       <h4>Your data</h4>
       <p>
-        Stored: your user name, a hash of your password, your town, and what you
-        post, vote and save. Your street is deleted after the town hall decides.
-        No email and no tracking. A scrambled form of your network address
-        limits new accounts. One cookie keeps you signed in. You can delete your
-        account.
+        This is a demo. All accounts are fake and anonymous: no name, no email and no password are collected. Do not write personal data in a post.
+        A scrambled form of your network address limits abuse. One cookie keeps your guest account. Everything visitors write is removed every night.
       </p>
       <h4>Rules</h4>
-      <p>
-        Be kind. Do not post personal data of other people, faces or number
-        plates in photos, or anything illegal. The town hall can delete posts
-        and block accounts.
-      </p>
+      <p>Be kind. Do not write anything illegal. Links are refused. Three reports remove a post or a comment.</p>
     </Panel>
   );
 }
@@ -1020,6 +998,8 @@ function App() {
     [],
   );
 
+  const signedIn = useRef(false);
+  const refreshRef = useRef(null);
   // Runs a change, then the follow-up. Errors go to the notice line.
   const act = useCallback(
     async (change, after, done = "") => {
@@ -1027,6 +1007,7 @@ function App() {
       try {
         const data = await change();
         await after?.(data);
+        if (!signedIn.current) await refreshRef.current?.();
         setNotice(done);
       } catch (error) {
         report(error);
@@ -1054,6 +1035,8 @@ function App() {
     [report],
   );
 
+  signedIn.current = !!me;
+  refreshRef.current = refresh;
   const place = hallPlace ?? me?.place ?? DEMO;
   const reloadHall = useCallback(
     () => api("GET", `/hall?place=${place}`).then(setHall, report),
@@ -1092,22 +1075,15 @@ function App() {
 
   if (me === undefined) return <p className="page">{limit || "Loading…"}</p>;
   if (view === "login" || (view === "account" && !me)) {
-    return (
-      <LoginPage
-        places={places}
-        act={act}
-        onUser={onUser}
-        notice={notice || limit}
-      />
-    );
+    return <LoginPage act={act} onUser={onUser} notice={notice || limit} />;
   }
 
-  const shared = { me, act, report };
+  const shared = { me: me ?? VISITOR, act, report };
   let body;
   if (view === "post")
-    body = <PostPage key={`${id}-${me?.name}`} id={id} {...shared} />;
+    body = <PostPage key={id} id={id} {...shared} />;
   else if (view === "u")
-    body = <Profile key={`${id}-${me?.name}`} name={id} {...shared} />;
+    body = <Profile key={id} name={id} {...shared} />;
   else if (view === "account")
     body = <Account me={me} act={act} refresh={refresh} signOut={signOut} />;
   else if (view === "about") body = <About />;
@@ -1140,9 +1116,9 @@ function App() {
     const feed = view === "work" || (view === "favourites" && me) ? view : "";
     body = (
       <Feed
-        key={`${feed}-${me?.name}`}
+        key={feed}
         view={feed}
-        places={places}
+        signedIn={!!me}
         search={search}
         refresh={refresh}
         guest={guest}
@@ -1168,8 +1144,7 @@ function App() {
       />
       <main className="page">
         <p className="motto">
-          {HALL ? "Town hall panel" : "Report. Vote. Solve."} Not an official
-          service of any town hall.
+          {HALL ? "Town hall panel." : "Report. Vote. Solve."} Demo app, not the real town hall of Iași. Nothing you write reaches it.
         </p>
         {limit && <p className="alert alert-warning">{limit}</p>}
         {notice && (
