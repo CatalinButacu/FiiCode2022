@@ -10,8 +10,15 @@ const DEMO = 1;
 // The same build serves both applications of the brief.
 const HALL = window.location.pathname.includes("admin");
 // Someone who only looks. The first change creates an anonymous guest (see api.js).
-const VISITOR = { name: "", place: DEMO, residence: "approved", duty: "", role: "member" };
-const PAUSE_TEXT = "The free plan limit is reached. The site is read-only for now.";
+const VISITOR = {
+  name: "",
+  place: DEMO,
+  residence: "approved",
+  duty: "",
+  role: "member",
+};
+const PAUSE_TEXT =
+  "The free plan limit is reached. The site is read-only for now.";
 
 const when = (time) =>
   new Date(time).toLocaleDateString("en-GB", {
@@ -404,10 +411,15 @@ function Feed({ view, me, signedIn, search, act, report, refresh, guest }) {
             </li>
           </ol>
           <div className="row-wrap">
-            <button className="btn btn-default" onClick={() => guest("hall")}>Try as town hall</button>
+            <button className="btn btn-default" onClick={() => guest("hall")}>
+              Try as town hall
+            </button>
             <a href="#/login">Sign up or login</a>
           </div>
-          <p className="text-muted small">No account is needed: write below. All accounts are anonymous, and the demo is reset every night.</p>
+          <p className="text-muted small">
+            No account is needed: write below. All accounts are anonymous, and
+            the demo is reset every night.
+          </p>
         </Panel>
       )}
       {<Residence me={me} act={act} refresh={refresh} />}
@@ -626,9 +638,7 @@ function Account({ me, act, refresh, signOut }) {
   if (me.name.startsWith("guest_")) {
     return (
       <Panel title={`You are a guest: ${me.name}`}>
-        <p>
-          This anonymous account and what it wrote are removed at night.
-        </p>
+        <p>This anonymous account and what it wrote are removed at night.</p>
         <button className="btn btn-default" onClick={signOut}>
           Logout
         </button>
@@ -963,19 +973,24 @@ function About() {
         personal project and not an official service of any town hall.
       </p>
       <p>
-        It started at FiiCode 2022, Web and Mobile round, by a team of two, Paul
-        and Catalin. It was finished in 2026.{" "}
+        We started it at FiiCode 2022, Web and Mobile round: Catalin, Paul and
+        Radu. Then we forgot about it. Now it is back online.{" "}
         <a href="https://github.com/CatalinButacu/FiiCode2022">
           Source code and contest brief
         </a>
       </p>
       <h4>Your data</h4>
       <p>
-        This is a demo. All accounts are fake and anonymous: no name, no email and no password are collected. Do not write personal data in a post.
-        A scrambled form of your network address limits abuse. One cookie keeps your guest account. Everything visitors write is removed every night.
+        This is a demo. All accounts are fake and anonymous: no name, no email
+        and no password are collected. Do not write personal data in a post. A
+        scrambled form of your network address limits abuse. One cookie keeps
+        your guest account. Everything visitors write is removed every night.
       </p>
       <h4>Rules</h4>
-      <p>Be kind. Do not write anything illegal. Links are refused. Three reports remove a post or a comment.</p>
+      <p>
+        Be kind. Do not write anything illegal. Links are refused. Three reports
+        remove a post or a comment.
+      </p>
     </Panel>
   );
 }
@@ -1080,10 +1095,8 @@ function App() {
 
   const shared = { me: me ?? VISITOR, act, report };
   let body;
-  if (view === "post")
-    body = <PostPage key={id} id={id} {...shared} />;
-  else if (view === "u")
-    body = <Profile key={id} name={id} {...shared} />;
+  if (view === "post") body = <PostPage key={id} id={id} {...shared} />;
+  else if (view === "u") body = <Profile key={id} name={id} {...shared} />;
   else if (view === "account")
     body = <Account me={me} act={act} refresh={refresh} signOut={signOut} />;
   else if (view === "about") body = <About />;
@@ -1144,7 +1157,8 @@ function App() {
       />
       <main className="page">
         <p className="motto">
-          {HALL ? "Town hall panel." : "Report. Vote. Solve."} Demo app, not the real town hall of Iași. Nothing you write reaches it.
+          {HALL ? "Town hall panel." : "Report. Vote. Solve."} Demo app, not the
+          real town hall of Iași. Nothing you write reaches it.
         </p>
         {limit && <p className="alert alert-warning">{limit}</p>}
         {notice && (

@@ -8,8 +8,8 @@ and everything visitors write is removed every night.
 
 No sign up is needed. There is also a [town hall panel](https://town-square.butacu-catalin.workers.dev/admin.html).
 
-- **2022:** a team of two, Paul and Catalin, built the sign up screen and the menu bar.
-- **2026:** those screens were kept, and the rest of the contest brief (`readme.pdf`) was built behind them.
+We started it at FiiCode 2022: Catalin, Paul and Radu. Then we forgot about it. Now it is back online.
+The contest brief is in `readme.pdf`.
 
 ## What the brief asked, and what works
 
